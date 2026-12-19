@@ -1,63 +1,89 @@
-# Running Library Navigator Locally (FastAPI + PostgreSQL + Expo Web)
+# Running Library Navigator locally (PostgreSQL + FastAPI + Expo)
 
-No Firebase project or paid plan is required.
+Everything runs on your computer. No cloud account or paid plan is needed.
 
-## Quick start (one command)
+## What you need
+
+- Python 3.12 or newer (with `venv`)
+- Node.js 22 or newer
+- PostgreSQL 16 or newer (the server programs `initdb` and `pg_ctl`), or Docker with Compose
+
+## Quick start
 
 ```bash
-cd library-app
-chmod +x scripts/dev.sh
+git clone <repository> && cd <repository>/library-app
 ./scripts/dev.sh
 ```
 
-`scripts/dev.sh` automatically:
-1. Starts PostgreSQL (uses `docker compose up -d postgres` if Docker is available, otherwise starts a local cluster at `.pgdata/` on port `5433`).
-2. Runs `alembic upgrade head`.
-3. Runs `python scripts/seed_local.py` (idempotent).
-4. Starts the FastAPI API on `http://127.0.0.1:8000` (API docs at `http://127.0.0.1:8000/docs`).
-5. Starts Expo web on `http://localhost:8081`.
+On the first run the script creates `backend/.venv`, installs the Python and npm packages, writes `backend/.env` with random
+secrets for this machine, starts PostgreSQL (Docker if it is running, otherwise a private cluster in `.pgdata/`), creates the
+`library_nav` and `library_nav_test` databases, runs the migrations, loads the data, and starts:
 
-## Sample accounts (seeded by `seed_local.py`)
+- the API on http://127.0.0.1:8765 (interactive docs at `/docs`)
+- the web app on http://localhost:8081
 
-Password for all demo accounts: `DemoPass123!` (override with `SEED_PASSWORD`).
+Ctrl+C stops the API and the web app. PostgreSQL keeps running; stop it with `pg_ctl -D .pgdata stop` or
+`docker compose stop postgres`.
 
-| Role | Email | Notes |
+| Variable | Default | Meaning |
 |---|---|---|
-| `student` | `student@cit.edu.in` | 3D map, search, borrowing, loans, notices, reels, roadmaps, assistant |
-| `admin` | `admin@cit.edu.in` | Catalog, lending approve/return, shelf tools, CMS publish, audit log |
-| `editor` | `editor@cit.edu.in` | Draft-only CMS content editing |
-| `club_owner` | `clubowner@cit.edu.in` | Scoped to `coding-club` only |
+| `API_PORT` / `API_HOST` | `8765` / `127.0.0.1` | where the API listens |
+| `WEB_PORT` | `8081` | Expo web |
+| `PG_PORT` / `PG_DATA` | `5433` / `.pgdata` | PostgreSQL started by the script |
+| `DATABASE_URL` | derived from `PG_PORT` | set it to use your own database (the script then starts none) |
+| `NO_WEB=1` | | database and API only |
+| `SETUP_ONLY=1` | | install and seed, then exit |
+| `USE_DOCKER=0` | | use the local PostgreSQL even if Docker is running |
 
-To change a user's role from the CLI:
+Set them in the shell or in `backend/.env`. Use one checkout per database: published packs are files in `packs-data/`, their
+list is in the database.
+
+## Demo accounts
+
+Password: `DemoPass123!` (`SEED_PASSWORD` changes it for accounts that do not exist yet).
+
+| Role | Email | What it can do |
+|---|---|---|
+| student | `student@cit.edu.in`, `student2@cit.edu.in` | map, search, borrowing, loans, notices, reels, roadmaps, assistant |
+| admin | `admin@cit.edu.in` | catalog, approve and return, shelf tools, content publishing |
+| editor | `editor@cit.edu.in` | content drafts |
+| club owner | `clubowner@cit.edu.in` | posts of the `sample-tech-circle` club |
+
+New accounts must verify their email. No mail is sent: the API prints the verification token (and password reset tokens) in its
+console; enter it on the sign-in screen under "Verify email" or "Forgot password?".
+
+To change a role (if you use another database, set `DATABASE_URL` first):
 
 ```bash
-cd library-app/backend
+cd backend
 .venv/bin/python scripts/set_role.py --email someone@cit.edu.in --role editor
 ```
 
-## Reaching the local API from a phone on the same Wi-Fi
-
-Phones cannot reach `127.0.0.1`. Start Expo with your computer's LAN IP:
+## A phone on the same Wi-Fi
 
 ```bash
-export EXPO_PUBLIC_API_URL=http://<YOUR_LAN_IP>:8000
-cd library-app/frontend && npx expo start
+API_HOST=0.0.0.0 EXPO_PUBLIC_API_URL=http://<your-LAN-IP>:8765 ./scripts/dev.sh
 ```
 
-Make sure `<YOUR_LAN_IP>` is allowed in `CORS_ORIGINS` (for web) and port `8000` is open on your local firewall.
+This exposes the development API, with its demo accounts, to your network. Use it only on a network you trust. The Android
+emulator needs no setting: without `EXPO_PUBLIC_API_URL` the app uses `10.0.2.2:8765`.
 
-## Resetting the database
+## Reset the database
+
+This deletes all local data.
 
 ```bash
-cd library-app/backend
+cd backend
 .venv/bin/alembic downgrade base
-.venv/bin/alembic upgrade head
-.venv/bin/python scripts/seed_local.py
+rm -rf ../packs-data
+cd .. && SETUP_ONLY=1 ./scripts/dev.sh
 ```
 
-## Running the PostgreSQL integration & permission tests
+## Tests
 
 ```bash
-cd library-app/backend
-.venv/bin/pytest tests/test_api_postgres_permissions.py -v
+cd backend && .venv/bin/python -m pytest -q          # needs PostgreSQL running; wipes only library_nav_test
+cd frontend && npm run typecheck && PACK_PYTHON=$PWD/../backend/.venv/bin/python npm test
 ```
+
+With a different `PG_PORT`, set `TEST_DATABASE_URL` (and `DATABASE_URL`) to match.
