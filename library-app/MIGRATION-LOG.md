@@ -67,3 +67,30 @@ All non-paid routers are now mounted unconditionally in `backend/main.py` (no `E
 
 - Earlier uncommitted Blaze-plan WIP stashed cleanly before branching off `final-branch` (`6781393`).
 - Native PostgreSQL (`18.6`) is used locally because Docker is unavailable on this host; `library-app/docker-compose.yml` is still included for PostgreSQL 16.
+
+## Backend completion (19 Dec 2026)
+
+- One source of truth: all app data is in `documents` (CmsStore/SqlStore); typed tables remain only for users, tokens and
+  rate limits. Alembic `a1d2c3e4f5b6` drops the other typed tables. `data_routes.py` replaced by `me`, `catalog`,
+  `lending`, `reviews`, `shelf_routes`, `cms_crud`. SqlStore locks every document it touches (also missing ones) and
+  retries on conflicts. Routes: `backend/API.md`.
+- CMS publish/rollback/schedule and `/v1/packs` use one Publisher and disk storage.
+- Security: no default secrets outside dev; rate limits persist on failure, per-account login limit; account record
+  (disabled/role) checked per request; tokens printed in dev only; no dev mock; permissions follow the old rules.
+- Firebase and edition gating removed from the backend. `scripts/seed_local.py` loads the Excel register and demo data.
+
+Tests removed (they covered removed mechanics only): `test_edition`, `test_firestore_pack_storage`, `test_first_load`,
+`test_first_load_emulator`, `test_seed_emulator`, `test_set_admin_script`, `test_samples_steps` (topics-then-content kept in
+`test_samples_content`), `test_api_postgres_permissions` (replaced by `test_api_permissions`); single tests: free-edition
+news-source gate, admin_local loopback/emulator guards, importer/seed/tag emulator guards, admin_local route table and dev
+legacy CRUD, Google OIDC internal auth (replaced by shared-secret tests), rules-template assertions in `test_lane_contract`,
+role-claim unit tests of the removed `app/roles.py` (replaced by `test_roles` against the database).
+Ported: `test_set_role_script` into `test_roles`; `test_free_edition_no_network` to `test_no_outbound_network`;
+`*_emulator` tests to `test_db_tools` and `test_db_cms_e2e` (PostgreSQL); the emulator sample-loader test is covered by
+running `seed_local.py` twice, not by a test.
+
+Not done / known:
+- `test_v9_golden::test_real_gates` cold-start budget (3 s) fails on this machine, as it did before the migration.
+- Frontend, `firestore.rules*`, `functions/` and `infra/` were not touched.
+
+Backend tests: 685 passed, 1 failed (the latency budget above), 2 skipped, against library_nav_test.

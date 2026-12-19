@@ -1,428 +1,167 @@
-"""Idempotent local database seed loader.
+#!/usr/bin/env python3
+"""Load a local database with the real register and demo data. Safe to run again: it only adds what is missing.
 
-Usage (from library-app/backend):
-    python scripts/seed_local.py
+    python scripts/seed_local.py        # from library-app/backend; uses DATABASE_URL and PACKS_DIR
 
-Seeds:
-  - Sample accounts (one per role: student, admin, editor, club_owner)
-  - Shelf config from seed/shelf-config.json
-  - Topics, CMS fixtures, and seed/content/* into `documents`
-  - Catalog titles, physical copies, and availability from ../data/books.json (or Excel register)
-  - Demo loans in every state (active, overdue, return_pending, returned) + requests, notifications, reviews
-  - Initial catalog/hub/reels/roadmaps packs under PACKS_DIR
+Loads: schema migrations, one account per role (plus a second student), the Excel register with shelf placement,
+books.json summaries, the topic vocabulary and title tags, seed/ content, ambient loops, demo loans in every
+state, and the packs the app serves. Password for the demo accounts: SEED_PASSWORD (default DemoPass123!).
 """
 from __future__ import annotations
 
+import csv
 import json
 import os
+import pathlib
 import sys
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+import tempfile
+from datetime import datetime, timezone
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
-APP_DIR = BACKEND_DIR.parent
-REPO_DIR = APP_DIR.parent
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
+HERE = pathlib.Path(__file__).resolve()
+BACKEND = HERE.parents[1]
+sys.path.insert(0, str(BACKEND))
+sys.path.insert(0, str(HERE.parent))
 
-from app.auth_security import hash_password
-from app.db.base import get_engine, get_session_factory
-from app.db.models import (
-    ActiveRequest,
-    Availability,
-    Book,
-    BookCustody,
-    BookRequest,
-    BookRequestVoter,
-    BorrowLock,
-    Loan,
-    Notification,
-    Review,
-    Shelf,
-    Title,
-    User,
-    UserStats,
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+
+import import_catalog as ic  # noqa: E402
+import seed_placement as sp  # noqa: E402
+import tag_titles  # noqa: E402
+from app.auth_security import hash_password  # noqa: E402
+from app.cms.books_json import import_books_json  # noqa: E402
+from app.cms.service import CmsService  # noqa: E402
+from app.db.base import get_session_factory  # noqa: E402
+from app.db.models import User  # noqa: E402
+from app.db.sql_store import SqlStore  # noqa: E402
+from app.ops.core import OpsRules  # noqa: E402
+from app.packs.disk_storage import DiskPackStorage  # noqa: E402
+from app.packs.publisher import Publisher  # noqa: E402
+from app.packs.rebuild import KNOWN, build_named_pack  # noqa: E402
+from app.reels.ambient_seed import upload_ambient  # noqa: E402
+from app.roadmaps.service import publish_pending_with_suggestions  # noqa: E402
+from app.samples.content import load_content  # noqa: E402
+from app.samples.loans import ensure_sample_loans  # noqa: E402
+from app.settings import get_settings  # noqa: E402
+
+PASSWORD = os.environ.get("SEED_PASSWORD", "DemoPass123!")
+TOPICS = BACKEND.parent / "seed" / "topics" / "topics.csv"
+CLUB = "sample-tech-circle"
+# uid, email local part, role, clubId, name, department
+ACCOUNTS = (
+    ("demo-student", "student", "student", None, "Priya Student", "CSE"),
+    ("demo-student-2", "student2", "student", None, "Ravi Student", "ECE"),
+    ("demo-admin", "admin", "admin", None, "Arun Admin", "Library"),
+    ("demo-editor", "editor", "editor", None, "Meera Editor", "ECE"),
+    ("demo-club-owner", "clubowner", "club_owner", CLUB, "Karthik Club Lead", "CSE"),
 )
-from app.db.sql_store import SqlStore
-from app.packs.disk_storage import DiskPackStorage
-
-SAMPLE_PASSWORD = os.environ.get("SEED_PASSWORD", "DemoPass123!")
 
 
-def _sample_users(domain: str) -> list[dict]:
-    return [
-        {"uid": "demo-student", "email": f"student@{domain}", "role": "student", "club_id": None, "name": "Priya Student", "department": "CSE"},
-        {"uid": "demo-admin", "email": f"admin@{domain}", "role": "admin", "club_id": None, "name": "Arun Admin", "department": "Library"},
-        {"uid": "demo-editor", "email": f"editor@{domain}", "role": "editor", "club_id": None, "name": "Meera Editor", "department": "ECE"},
-        {"uid": "demo-club-owner", "email": f"clubowner@{domain}", "role": "club_owner", "club_id": "coding-club", "name": "Karthik Club Lead", "department": "CSE"},
-    ]
+def migrate(database_url: str) -> None:
+    cfg = Config(str(BACKEND / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND / "app" / "db" / "alembic"))
+    os.environ["DATABASE_URL"] = database_url
+    command.upgrade(cfg, "head")
 
 
-def seed_users(session, domain: str) -> int:
-    count = 0
-    for u in _sample_users(domain):
-        existing = session.get(User, u["uid"])
-        if existing is None:
-            session.add(
-                User(
-                    uid=u["uid"],
-                    email=u["email"].lower(),
-                    password_hash=hash_password(SAMPLE_PASSWORD),
-                    role=u["role"],
-                    club_id=u["club_id"],
-                    email_verified=True,
-                    name=u["name"],
-                    department=u["department"],
-                )
-            )
-            count += 1
-        else:
-            existing.role = u["role"]
-            existing.club_id = u["club_id"]
-            existing.email_verified = True
-    return count
+def seed_accounts(session_factory, domain: str) -> list[dict]:
+    """Creates the missing accounts; existing ones keep their password. Returns the accounts as they are."""
+    out = []
+    with session_factory() as s, s.begin():
+        for uid, local, role, club, name, dept in ACCOUNTS:
+            email = f"{local}@{domain}"
+            user = s.get(User, uid) or s.query(User).filter_by(email=email).first()
+            if user is None:
+                user = User(uid=uid, email=email, password_hash=hash_password(PASSWORD), name=name, department=dept)
+                s.add(user)
+            user.role, user.club_id, user.email_verified, user.disabled = role, club, True, False
+            out.append({"uid": user.uid, "email": user.email, "role": role, "name": user.name})
+    return out
 
 
-def seed_shelves_and_config(session, store: SqlStore) -> int:
-    shelf_path = APP_DIR / "seed" / "shelf-config.json"
-    if not shelf_path.exists():
-        return 0
-    cfg = json.loads(shelf_path.read_text("utf-8"))
-    store.set("config", "shelves", cfg)
-    store.set("config", "rules", {"maxRenewals": 1, "renewalDays": 14, "loanDays": 14, "maxActiveLoans": 5})
-    store.set("config", "ambient", {"loops": []})
-    shelves = cfg.get("shelves", [])
+# Placeholder documents an earlier version of this script wrote in shapes the app cannot read (a roadmap without a slug).
+OLD_PLACEHOLDERS = (("clubs", "coding-club"), ("posts", "welcome-article"), ("reels", "reel-demo-1"),
+                    ("roadmaps", "devops-basics"), ("weeklyIssues", "2026-W51"))
+
+
+def archive_old_placeholders(store) -> int:
+    """Archived, not deleted, so they stay out of the packs; a document edited through the app is left alone."""
     n = 0
-    for s in shelves:
-        sid = str(s.get("id") or s.get("shelfId") or "")
-        if not sid:
-            continue
-        row = session.get(Shelf, sid)
-        if row is None:
-            session.add(Shelf(id=sid, data=s))
+    for col, doc_id in OLD_PLACEHOLDERS:
+        doc = store.get(col, doc_id)
+        if doc and doc.get("status") == "published" and not doc.get("updatedBy") and not doc.get("isMock"):
+            store.set(col, doc_id, {"status": "archived"}, merge=True)
             n += 1
-        else:
-            row.data = s
     return n
 
 
-def seed_catalog(session, limit: int = 500) -> tuple[int, int]:
-    """Load catalog from data/books.json into titles, books, and availability."""
-    books_json = REPO_DIR / "data" / "books.json"
-    if not books_json.exists():
-        return 0, 0
-    raw = json.loads(books_json.read_text("utf-8"))
-    items = raw if isinstance(raw, list) else raw.get("books", [])
-    if limit:
-        items = items[:limit]
-
-    titles_seen: dict[str, dict] = {}
-    avail_map: dict[str, dict] = {}
-    book_count = 0
-
-    for idx, b in enumerate(items, start=1):
-        copy_id = str(b.get("id") or b.get("copyId") or f"COPY-{idx:05d}")
-        title_id = str(b.get("titleId") or b.get("title_id") or f"T-{idx:05d}")
-        title_name = str(b.get("title") or "Untitled")
-        authors = str(b.get("author") or b.get("authors") or "")
-        dept = str(b.get("department") or b.get("category") or "General")
-        shelf_id = str(b.get("shelfId") or b.get("rack") or "A1")
-        acc_no = str(b.get("accNo") or b.get("isbn") or copy_id)
-        status = str(b.get("status") or "available")
-        rtype = str(b.get("resourceType") or "issuable")
-
-        if title_id not in titles_seen:
-            titles_seen[title_id] = {
-                "id": title_id,
-                "title": title_name,
-                "authors": authors,
-                "department": dept,
-                "call_no": str(b.get("callNo") or ""),
-                "publisher": str(b.get("publisher") or ""),
-                "edition": str(b.get("edition") or ""),
-                "isbn": str(b.get("isbn") or ""),
-                "category": str(b.get("category") or dept),
-                "data": b,
-            }
-        existing_book = session.get(Book, copy_id)
-        if existing_book is None:
-            session.add(
-                Book(
-                    id=copy_id,
-                    title_id=title_id,
-                    acc_no=acc_no,
-                    department=dept,
-                    shelf_id=shelf_id,
-                    bay=str(b.get("bay") or "1"),
-                    row=str(b.get("row") or "1"),
-                    status=status,
-                    resource_type=rtype,
-                    title=title_name,
-                    author=authors,
-                    data=b,
-                )
-            )
-            book_count += 1
-
-        av = avail_map.setdefault(title_id, {"titleId": title_id, "total": 0, "available": 0, "byDept": {}})
-        av["total"] += 1
-        if status == "available" and rtype != "reference":
-            av["available"] += 1
-        d = av["byDept"].setdefault(dept, {"total": 0, "available": 0})
-        d["total"] += 1
-        if status == "available" and rtype != "reference":
-            d["available"] += 1
-
-    title_count = 0
-    for tid, tdata in titles_seen.items():
-        if session.get(Title, tid) is None:
-            session.add(Title(**tdata))
-            title_count += 1
-    for tid, av in avail_map.items():
-        row = session.get(Availability, tid)
-        if row is None:
-            session.add(Availability(id=tid, data=av))
-        else:
-            row.data = av
-    return title_count, book_count
+def seed_topics(store) -> int:
+    created = 0
+    with open(TOPICS, encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            if store.get("topics", r["slug"]) is None:
+                store.set("topics", r["slug"], {"slug": r["slug"], "name": r["name"], "status": "published", "version": 1})
+                created += 1
+    return created
 
 
-def seed_documents(store: SqlStore) -> int:
-    """Load sample CMS clubs, posts, reels, roadmaps, weekly issues, and topics."""
-    now = datetime.now(timezone.utc).isoformat()
-    n = 0
-
-    topics_dir = APP_DIR / "seed" / "topics"
-    if topics_dir.exists():
-        for p in sorted(topics_dir.glob("*.json")):
-            data = json.loads(p.read_text("utf-8"))
-            items = data if isinstance(data, list) else data.get("topics", [])
-            for item in items[:100]:
-                tid = str(item.get("id") or item.get("slug") or "")
-                if tid and store.get("topics", tid) is None:
-                    store.set("topics", tid, {**item, "status": item.get("status", "published"), "version": 1, "updatedAt": now})
-                    n += 1
-
-    # Seed sample club matching demo-club-owner
-    if store.get("clubs", "coding-club") is None:
-        store.set(
-            "clubs",
-            "coding-club",
-            {
-                "id": "coding-club",
-                "name": "CIT Coding Club",
-                "tagline": "Build, ship, and learn together.",
-                "description": "Weekly problem-solving, open source sprints, and engineering talks.",
-                "status": "published",
-                "version": 1,
-                "updatedAt": now,
-                "publishedAt": now,
-            },
-        )
-        n += 1
-
-    if store.get("posts", "welcome-article") is None:
-        store.set(
-            "posts",
-            "welcome-article",
-            {
-                "id": "welcome-article",
-                "clubId": "coding-club",
-                "kind": "article",
-                "title": "Welcome to Library Navigator",
-                "summary": "How to locate books, scan QR labels, and explore study roadmaps.",
-                "body": "Library Navigator runs locally with FastAPI and PostgreSQL.",
-                "status": "published",
-                "version": 1,
-                "updatedAt": now,
-                "publishedAt": now,
-            },
-        )
-        n += 1
-
-    if store.get("weeklyIssues", "2026-W51") is None:
-        store.set(
-            "weeklyIssues",
-            "2026-W51",
-            {
-                "id": "2026-W51",
-                "title": "Tech Weekly — Issue 51",
-                "items": [],
-                "status": "published",
-                "version": 1,
-                "updatedAt": now,
-                "publishedAt": now,
-            },
-        )
-        n += 1
-
-    if store.get("roadmaps", "devops-basics") is None:
-        store.set(
-            "roadmaps",
-            "devops-basics",
-            {
-                "id": "devops-basics",
-                "title": "DevOps Foundations",
-                "level": "Beginner",
-                "weeks": 6,
-                "sample": True,
-                "stages": [
-                    {"id": "s1", "title": "Linux & Shell", "titleIds": []},
-                    {"id": "s2", "title": "Containers & CI", "titleIds": []},
-                ],
-                "status": "published",
-                "version": 1,
-                "updatedAt": now,
-                "publishedAt": now,
-            },
-        )
-        n += 1
-
-    if store.get("reels", "reel-demo-1") is None:
-        store.set(
-            "reels",
-            "reel-demo-1",
-            {
-                "id": "reel-demo-1",
-                "type": "concept",
-                "title": "Why Indexing Speeds Up Queries",
-                "body": "A B-tree index turns O(n) scans into O(log n) lookups.",
-                "status": "published",
-                "version": 1,
-                "updatedAt": now,
-                "publishedAt": now,
-            },
-        )
-        n += 1
-
-    return n
+def seed_placement(store) -> dict:
+    args = sp.parse_args(["--out", str(pathlib.Path(tempfile.gettempdir()) / "library-seed-placement"), "--run-id", "seed-local"])
+    cfg = sp.load_config(args.config)
+    _, assign, ranges, summary, _, by_id = sp.make_plan(args, cfg)
+    return sp.apply_to_db(store, cfg, assign, ranges, by_id, args.run_id, "seed_local", summary)
 
 
-def seed_demo_lending(session) -> None:
-    now = datetime.now(timezone.utc)
-    demo_books = session.query(Book).limit(6).all()
-    if len(demo_books) < 4:
-        return
-
-    loans = [
-        ("loan-active-1", demo_books[0], "active", now + timedelta(days=10), None, 0),
-        ("loan-overdue-1", demo_books[1], "active", now - timedelta(days=3), None, 0),
-        ("loan-return-pending-1", demo_books[2], "return_pending", now + timedelta(days=5), None, 0),
-        ("loan-returned-1", demo_books[3], "returned", now - timedelta(days=5), now - timedelta(days=6), 1),
-    ]
-    for lid, book, status, due, returned, renewals in loans:
-        if session.get(Loan, lid) is None:
-            session.add(
-                Loan(
-                    id=lid,
-                    student_uid="demo-student",
-                    book_id=book.id,
-                    title_id=book.title_id,
-                    status=status,
-                    issued_at=now - timedelta(days=4),
-                    due_at=due,
-                    returned_at=returned,
-                    renewals=renewals,
-                    data={"bookTitle": book.title, "bookId": book.id, "titleId": book.title_id, "dueAt": due.isoformat()},
-                )
-            )
-            if status in ("active", "return_pending"):
-                book.status = "borrowed" if status == "active" else "return_pending"
-                if session.get(BookCustody, book.id) is None:
-                    session.add(BookCustody(book_id=book.id, uid="demo-student", loan_id=lid))
-
-    if len(demo_books) >= 5 and session.get(ActiveRequest, "req-demo-1") is None:
-        b = demo_books[4]
-        session.add(
-            ActiveRequest(
-                id="req-demo-1",
-                student_uid="demo-student",
-                book_id=b.id,
-                type="borrow",
-                status="pending",
-                data={"bookTitle": b.title, "bookId": b.id},
-            )
-        )
-        if session.get(BorrowLock, b.id) is None:
-            session.add(BorrowLock(book_id=b.id, student_uid="demo-student", request_id="req-demo-1"))
-
-    if session.get(Notification, "notif-demo-1") is None:
-        session.add(
-            Notification(
-                id="notif-demo-1",
-                uid="demo-student",
-                kind="due_soon",
-                title="Book due soon",
-                body=f"'{demo_books[0].title}' is due in 10 days.",
-                data={"loanId": "loan-active-1"},
-            )
-        )
-
-    if session.get(BookRequest, "designing-data-intensive-apps") is None:
-        session.add(
-            BookRequest(
-                id="designing-data-intensive-apps",
-                title="Designing Data-Intensive Applications",
-                norm_title="designing data intensive applications",
-                author="Martin Kleppmann",
-                topic="databases",
-                status="open",
-                vote_count=1,
-                owner_uid="demo-student",
-            )
-        )
-        session.add(BookRequestVoter(request_id="designing-data-intensive-apps", user_uid="demo-student"))
-
-    if session.get(Review, (demo_books[0].title_id, "demo-student")) is None:
-        session.add(
-            Review(
-                title_id=demo_books[0].title_id,
-                user_uid="demo-student",
-                rating=5,
-                comment="Great reference for semester exams.",
-                status="visible",
-            )
-        )
-
-    if session.get(UserStats, "demo-student") is None:
-        session.add(
-            UserStats(
-                user_uid="demo-student",
-                data={"xp": 120, "level": 2, "streak": 3, "badges": ["first_borrow"]},
-            )
-        )
+def publish_packs(store, publisher, now: datetime, catalog_changed: bool) -> list[str]:
+    weekly = [f"weekly-{d['id']}" for d in store.list("weeklyIssues") if d.get("status") == "published"]
+    have = publisher.manifest().get("packs", {})
+    missing = [n for n in (*KNOWN, *weekly) if n != "assistant" and n not in have]
+    publisher.mark_dirty(missing + (["catalog"] if catalog_changed else []))
+    publish_pending_with_suggestions(publisher, store, lambda n: build_named_pack(n, store), now.year, actor="seed")
+    return sorted(publisher.manifest()["packs"])
 
 
-def seed_packs(session, store: SqlStore) -> None:
-    storage = DiskPackStorage()
-    titles = [{"id": t.id, "title": t.title, "authors": t.authors, "department": t.department, "callNo": t.call_no} for t in session.query(Title).limit(500).all()]
-    storage.put_pack("catalog.json", json.dumps(titles).encode("utf-8"), content_type="application/json")
-    hub = {"clubs": store.list("clubs"), "posts": store.list("posts")}
-    storage.put_pack("hub.json", json.dumps(hub).encode("utf-8"), content_type="application/json")
-    storage.put_pack("reels.json", json.dumps(store.list("reels")).encode("utf-8"), content_type="application/json")
-    storage.put_pack("roadmaps.json", json.dumps(store.list("roadmaps")).encode("utf-8"), content_type="application/json")
-    storage.put_pack("weekly.json", json.dumps(store.list("weeklyIssues")).encode("utf-8"), content_type="application/json")
+def run(store, session_factory, storage, domain: str, now: datetime | None = None) -> dict:
+    now = now or datetime.now(timezone.utc)
+    publisher = Publisher(store, storage)
+    cms = CmsService(store, publisher, lambda: set(store.list_ids("titles")), lambda: now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    accounts = seed_accounts(session_factory, domain)
+    if store.get("config", "rules") is None:
+        store.set("config", "rules", {k: getattr(OpsRules(), k) for k in ("loanDays", "renewalDays", "maxRenewals")})
+
+    archived = archive_old_placeholders(store)
+    catalog = ic.run(store)
+    placement = seed_placement(store)
+    topics = seed_topics(store)
+    books = json.loads(pathlib.Path(ic.DEFAULT_BOOKS_JSON).read_text(encoding="utf-8"))
+    summaries = import_books_json(cms, books, mode="publish", actor="seed")
+    content = load_content(cms, apply=True, actor="seed")
+    tags = tag_titles.run(tag_titles.parse_args(["--source", "db", "--apply"]), store)
+    ambient = upload_ambient(storage, store)
+    students = [{"uid": a["uid"], "studentId": a["email"].split("@")[0].upper(), "name": a["name"]}
+                for a in accounts if a["role"] == "student"]
+    loans = ensure_sample_loans(store, now, students=students)
+    packs = publish_packs(store, publisher, now, catalog["applied"]["written"] > 0)
+    return {
+        "accounts": [a["email"] for a in accounts],
+        "oldPlaceholdersArchived": archived,
+        "titles": len(store.list_ids("titles")), "copies": len(store.list_ids("books")),
+        "catalogWritten": catalog["applied"]["written"], "placementWrites": placement["totalWrites"],
+        "topicsCreated": topics, "summariesPublished": len(summaries.published), "titlesTagged": tags["titlesChanged"],
+        "contentRejected": {t: v["rejected"] for t, v in content.items() if v["rejected"]},
+        "ambient": ambient.get("uploaded"), "loans": loans, "packs": packs,
+    }
 
 
-def main() -> None:
-    domain = os.environ.get("COLLEGE_DOMAIN", "cit.edu.in").strip().lower() or "cit.edu.in"
-    sf = get_session_factory()
-    store = SqlStore(sf)
-
-    with sf() as session:
-        with session.begin():
-            u_n = seed_users(session, domain)
-            s_n = seed_shelves_and_config(session, store)
-            t_n, b_n = seed_catalog(session)
-            seed_demo_lending(session)
-    d_n = seed_documents(store)
-    with sf() as session:
-        seed_packs(session, store)
-    print(f"Seed complete (domain={domain}): +{u_n} users, +{s_n} shelves, +{t_n} titles, +{b_n} books, +{d_n} docs.")
-    print(f"Demo accounts password: {SAMPLE_PASSWORD}")
-    for u in _sample_users(domain):
-        print(f"  - {u['role']:10s} : {u['email']}")
+def main() -> int:
+    settings = get_settings()
+    migrate(settings.database_url)
+    sf = get_session_factory(settings.database_url)
+    out = run(SqlStore(sf), sf, DiskPackStorage(settings.packs_dir or None), settings.college_domain or "college.edu")
+    print(json.dumps(out, indent=2))
+    print(f"Demo accounts password: {PASSWORD}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
