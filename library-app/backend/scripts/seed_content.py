@@ -2,7 +2,7 @@
 """Validate or load the mock content seeds in seed/content (see seed/content/README.md).
 
     python backend/scripts/seed_content.py                      # dry run (default): imports into memory, writes nothing
-    python backend/scripts/seed_content.py --apply [--publish]  # emulator only: same import path as the admin import
+    python backend/scripts/seed_content.py --apply [--publish]  # into DATABASE_URL, same import path as the admin import
 Exit code 1 when any row is invalid, not mock, or points to a title that does not exist.
 """
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import os
 import pathlib
 import sys
 
@@ -51,16 +50,16 @@ def memory_service(title_ids: set[str]):
     return CmsService(store, Publisher(store, MemoryPackStorage()), lambda: set(title_ids), lambda: "2026-12-12T00:00:00Z")
 
 
-def emulator_service():
+def db_service():
     from app.cms.deps import get_pack_storage
-    from app.cms.firestore_store import FirestoreStore
     from app.cms.service import CmsService
+    from app.db.base import get_session_factory
+    from app.db.sql_store import SqlStore
     from app.packs.publisher import Publisher
     from app.settings import get_settings
 
-    settings = get_settings()
-    store = FirestoreStore(os.environ.get("GCLOUD_PROJECT", "demo-library"), True)
-    return CmsService(store, Publisher(store, get_pack_storage(settings)), lambda: set(store.list_ids("titles")))
+    store = SqlStore(get_session_factory())
+    return CmsService(store, Publisher(store, get_pack_storage(get_settings())), lambda: set(store.list_ids("titles")))
 
 
 def report_problems(report: dict) -> list[str]:
@@ -99,10 +98,7 @@ def main(argv=None) -> int:
         print(json.dumps({"dryRun": True, "ok": True, "types": summary}, indent=2))
         return 0
 
-    if not os.environ.get("FIRESTORE_EMULATOR_HOST"):
-        print("refusing to run: FIRESTORE_EMULATOR_HOST is not set (mock content is emulator-only; there is no project target)", file=sys.stderr)
-        return 1
-    real = load_content(emulator_service(), dirs, apply=True, require_mock=True, mode="publish" if args.publish else "draft")
+    real = load_content(db_service(), dirs, apply=True, require_mock=True, mode="publish" if args.publish else "draft")
     print(json.dumps({"dryRun": False, "applied": real}, indent=2, default=str))
     return 1 if report_problems(real) else 0
 

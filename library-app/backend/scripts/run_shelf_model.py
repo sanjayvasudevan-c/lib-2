@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """Nightly shelf-memory job: fold new placement events into `shelfModel/dept` and refresh `shelfModel/suggestions`.
 
-    FIRESTORE_EMULATOR_HOST=localhost:8080 python backend/scripts/run_shelf_model.py
-    python backend/scripts/run_shelf_model.py --target project --project P --confirm-project P
+    python backend/scripts/run_shelf_model.py      # uses DATABASE_URL
 
 It never writes `config/shelfRules`: range changes are only suggested; the admin applies them in the app.
-Run it by hand or from a scheduler; V3 wires no scheduler.
 """
 from __future__ import annotations
 
-import argparse
-import os
+import json
 import pathlib
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 HERE = pathlib.Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parents[1]))
@@ -25,55 +22,36 @@ from app.shelf.model_job import fold_events, range_suggestions  # noqa: E402
 EVENT_WINDOW_DAYS = 30
 
 
-def run(client, now: str | None = None) -> dict:
+def run(store, now: str | None = None) -> dict:
     now = now or datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    model_ref = client.collection("shelfModel").document("dept")
-    snap = model_ref.get()
-    state = snap.to_dict() if snap.exists else {}
+    snap = store.get("shelfModel", "dept")
+    state = snap or {}
     since = state.get("processedUntil") or ""
-    q = client.collection("locationEvents")
-    if since:
-        q = q.where("at", ">", since)
-    new_events = [d.to_dict() for d in q.order_by("at").stream()]
+    events = store.list("locationEvents", order_by="at")
+    new_events = [e for e in events if not since or str(e.get("at") or "") > since]
     folded = fold_events(state, new_events)
-    wrote_model = folded != {k: state.get(k) for k in ("counts", "processedUntil")} and (new_events or not snap.exists)
+    wrote_model = folded != {k: state.get(k) for k in ("counts", "processedUntil")} and (new_events or snap is None)
     if wrote_model:
-        model_ref.set({**state, **folded})
+        store.set("shelfModel", "dept", {**state, **folded})
 
-    rules_snap = client.collection("config").document("shelfRules").get()
-    rules = rules_snap.to_dict() if rules_snap.exists else {}
-    from datetime import timedelta
+    rules = store.get("config", "shelfRules") or {}
     cutoff = (datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(days=EVENT_WINDOW_DAYS)).isoformat().replace("+00:00", "Z")
-    recent = [d.to_dict() for d in client.collection("locationEvents").where("at", ">=", cutoff).stream()]
-    fresh = range_suggestions(recent, rules, now)
+    fresh = range_suggestions([e for e in events if str(e.get("at") or "") >= cutoff], rules, now)
 
-    sug_ref = client.collection("shelfModel").document("suggestions")
-    old = sug_ref.get()
-    old_items = (old.to_dict() or {}).get("items", []) if old.exists else []
+    old = store.get("shelfModel", "suggestions")
+    old_items = (old or {}).get("items", [])
     done = {i["id"]: i for i in old_items if i.get("status") in ("applied", "dismissed")}
     items = [done.get(i["id"], i) for i in fresh] + [i for k, i in done.items() if k not in {f["id"] for f in fresh}]
     items.sort(key=lambda i: i["id"])
-    wrote_sug = not old.exists or (old.to_dict() or {}).get("items") != items
+    wrote_sug = old is None or old.get("items") != items
     if wrote_sug:
-        sug_ref.set({"items": items, "generatedAt": now})
+        store.set("shelfModel", "suggestions", {"items": items, "generatedAt": now})
     return {"events": len(new_events), "suggestions": len([i for i in items if i.get("status") == "open"]),
             "wroteModel": bool(wrote_model), "wroteSuggestions": bool(wrote_sug)}
 
 
-def parse_args(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--target", choices=["emulator", "project"], default=None)
-    p.add_argument("--project")
-    p.add_argument("--confirm-project")
-    return p.parse_args(argv)
-
-
-def main(argv=None) -> int:
-    args = parse_args(argv)
-    ic.guard_target(args, os.environ)
-    emulator = (args.target or "emulator") == "emulator"
-    port = ic.FirestorePort(args.project or "demo-library", emulator)
-    print(run(port.client))
+def main() -> int:
+    print(json.dumps(run(ic.open_store()), sort_keys=True))
     return 0
 
 

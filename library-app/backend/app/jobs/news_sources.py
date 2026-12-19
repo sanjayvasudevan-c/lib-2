@@ -99,9 +99,7 @@ def live_enabled() -> bool:
 
 def default_sources() -> list:
     """The fixture source unless TECH_WEEKLY_LIVE=1 (then GitHub, Hacker News and the feeds in TECH_WEEKLY_FEEDS)."""
-    from app.edition import is_full
-
-    if not is_full() or not live_enabled():  # the free edition never goes to the network (live sources are parked)
+    if not live_enabled():
         return [FixtureSource()]
     feeds = [tuple(f.split("|", 1)) for f in os.environ.get("TECH_WEEKLY_FEEDS", "").split(",") if "|" in f]
     return [GitHubSource(token=os.environ.get("GITHUB_TOKEN")), HackerNewsSource(), RssSource(feeds)]

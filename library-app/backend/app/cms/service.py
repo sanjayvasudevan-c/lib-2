@@ -59,7 +59,7 @@ def _now() -> str:
 
 
 def title_ids_from_catalog_pack(publisher: Publisher, store: CmsStore) -> set[str]:
-    """Title ids from the current catalog pack in Storage (no Firestore reads); falls back to the titles collection."""
+    """Title ids from the current catalog pack in Storage (no per-title reads); falls back to the titles collection."""
     entry = publisher.manifest().get("packs", {}).get("catalog")
     if entry:
         try:
@@ -236,7 +236,7 @@ class CmsService:
             "reelSessionSize": v["reelSessionSize"], "reelSessionsPerDay": v["reelSessionsPerDay"],
             "assistantDailyLimit": v["assistantDailyLimit"], "xpWeeklyCap": v["xpWeeklyCap"], "ambientDefault": v["ambientDefault"],
         }
-        # The paid-assistant fields exist only in the full edition spec; merge=True keeps whatever an earlier save stored.
+        # merge=True keeps any field an earlier save stored.
         for k in ("opusPerUserPerDay", "assistantMonthlyBudgetUsd"):
             if k in v:
                 doc[k] = v[k]

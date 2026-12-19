@@ -1,4 +1,4 @@
-"""Write planning and the Firestore port shared by the import script and the admin register import."""
+"""Write planning shared by the import script and the admin register import."""
 from __future__ import annotations
 
 import re
@@ -10,22 +10,6 @@ DEMO_ID = re.compile(r"^LIB1:[A-Z]+\d+-\d+$")
 BATCH = 400
 COPY_CATALOG_FIELDS = ("accNo", "titleId", "title", "author", "category", "department", "resourceType",
                        "callNo", "availDept", "dataFlags")
-
-
-POST_LAUNCH_WRITE_CAP = 8000  # Spark allows 20,000 writes a day; keep headroom for the app itself once students use it
-
-
-def write_cap(arg_cap: int | None, target: str | None) -> int | None:
-    """The per-run write cap of an incremental tool: the flag if given, else 8,000 on a real project, none on the emulator."""
-    if arg_cap is not None:
-        return arg_cap
-    return POST_LAUNCH_WRITE_CAP if target == "project" else None
-
-
-def enforce_write_cap(n_writes: int, cap: int | None) -> None:
-    if cap is not None and n_writes > cap:
-        raise SystemExit(f"refusing to run: this would write {n_writes} documents, over the cap of {cap} a day "
-                         "(--max-writes-per-day). A first load goes through scripts/first_load.py, which resumes across days.")
 
 
 @dataclass
@@ -97,41 +81,3 @@ def purge_demo(db) -> dict:
             db.delete(col, ids[i:i + BATCH])
         removed[col] = sorted(ids)
     return removed
-
-
-class FirestorePort:
-    def __init__(self, project: str, emulator: bool):
-        from google.cloud import firestore
-
-        if emulator:
-            from google.auth.credentials import AnonymousCredentials
-
-            self.client = firestore.Client(project=project, credentials=AnonymousCredentials())
-        else:
-            self.client = firestore.Client(project=project)
-
-    def get_many(self, col, ids):
-        out = {}
-        for i in range(0, len(ids), 300):
-            refs = [self.client.collection(col).document(x) for x in ids[i:i + 300]]
-            for snap in self.client.get_all(refs):
-                if snap.exists:
-                    out[snap.id] = snap.to_dict()
-        return out
-
-    def commit(self, ops):
-        batch = self.client.batch()
-        for col, doc_id, data, merge in ops:
-            batch.set(self.client.collection(col).document(doc_id), data, merge=merge)
-        batch.commit()
-
-    def list_ids(self, col):
-        return [d.id for d in self.client.collection(col).select([]).stream()]
-
-    def delete(self, col, ids):
-        batch = self.client.batch()
-        for i in ids:
-            batch.delete(self.client.collection(col).document(i))
-        batch.commit()
-
-

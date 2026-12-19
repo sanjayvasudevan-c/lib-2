@@ -4,20 +4,18 @@ cheap-model batch. Nothing here calls a model or the network.
 
     # dry run on the small fixture (default): prints counts, writes nothing
     python backend/scripts/tag_titles.py
-    # dry run against the emulator (needs FIRESTORE_EMULATOR_HOST)
-    python backend/scripts/tag_titles.py --source firestore
+    # dry run against the database (DATABASE_URL)
+    python backend/scripts/tag_titles.py --source db
     # write titles/{id}.topics (topicsRemoved is never touched; human edits win)
-    python backend/scripts/tag_titles.py --source firestore --apply
+    python backend/scripts/tag_titles.py --source db --apply
     # later cheap-model pass: emit the batch, run it yourself, apply the results file
-    python backend/scripts/tag_titles.py --source firestore --emit-batch out/batch.jsonl
-    python backend/scripts/tag_titles.py --source firestore --apply-llm-results out/results.jsonl --apply
-A real project needs --target project --project P --confirm-project P (never a demo- project, no emulator host set).
+    python backend/scripts/tag_titles.py --source db --emit-batch out/batch.jsonl
+    python backend/scripts/tag_titles.py --source db --apply-llm-results out/results.jsonl --apply
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import pathlib
 import sys
 from collections import Counter
@@ -38,32 +36,13 @@ DEFAULT_FIXTURE = ROOT / "seed" / "fixtures" / "tagging-sample.json"
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--source", choices=["fixture", "firestore"], default="fixture")
+    p.add_argument("--source", choices=["fixture", "db"], default="fixture")
     p.add_argument("--fixture", default=str(DEFAULT_FIXTURE))
     p.add_argument("--vocab", default=str(DEFAULT_VOCAB))
     p.add_argument("--apply", action="store_true")
     p.add_argument("--emit-batch")
     p.add_argument("--apply-llm-results")
-    p.add_argument("--max-writes-per-day", type=int, default=None,
-                   help="refuse a run that would write more (default 8000 on a real project, none on the emulator)")
-    p.add_argument("--target", choices=["emulator", "project"], default=None)
-    p.add_argument("--project")
-    p.add_argument("--confirm-project")
     return p.parse_args(argv)
-
-
-def guard_target(args, env) -> None:
-    target = args.target or "emulator"
-    if target == "emulator":
-        if not env.get("FIRESTORE_EMULATOR_HOST"):
-            sys.exit("refusing to run: target is the emulator but FIRESTORE_EMULATOR_HOST is not set")
-        return
-    if not args.project or args.confirm_project != args.project:
-        sys.exit("refusing to run: --target project needs --project P and a matching --confirm-project P")
-    if args.project.startswith("demo-"):
-        sys.exit("refusing to run: demo- projects are emulator-only")
-    if env.get("FIRESTORE_EMULATOR_HOST"):
-        sys.exit("refusing to run: FIRESTORE_EMULATOR_HOST is set, unset it to write to a real project")
 
 
 def open_store(args):
@@ -75,12 +54,10 @@ def open_store(args):
         for tid, c in data.get("content", {}).items():
             store.set("titleContent", tid, c)
         return store
-    guard_target(args, os.environ)
-    from app.cms.firestore_store import FirestoreStore
+    from app.db.base import get_session_factory
+    from app.db.sql_store import SqlStore
 
-    emulator = (args.target or "emulator") == "emulator"
-    project = os.environ.get("GCLOUD_PROJECT", "demo-library") if emulator else args.project
-    return FirestoreStore(project, emulator)
+    return SqlStore(get_session_factory())
 
 
 def run(args, store) -> dict:
@@ -121,9 +98,6 @@ def run(args, store) -> dict:
             report["batchRequests"] = len(reqs)
 
     if args.apply and ops:
-        from app.catalog.plan import enforce_write_cap, write_cap
-
-        enforce_write_cap(len(ops), write_cap(args.max_writes_per_day, args.target))
         store.commit(ops)
         Publisher(store, None).mark_dirty(["catalog"])  # the catalog pack carries the topics column
         report["applied"] = True

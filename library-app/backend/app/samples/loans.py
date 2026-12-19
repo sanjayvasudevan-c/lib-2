@@ -40,13 +40,13 @@ def preferred_books(store) -> list[dict]:
     return out
 
 
-def plan_sample_loans(books: list[dict], today: date) -> list[dict]:
+def plan_sample_loans(books: list[dict], today: date, students=STUDENTS) -> list[dict]:
     """Pure and deterministic. `books`: candidate copies, one per title. Raises SeedError if there are too few titles."""
     if len({b["titleId"] for b in books}) < len(MATRIX):
         raise SeedError(f"need {len(MATRIX)} titles with an on-shelf copy, found {len({b['titleId'] for b in books})}")
     plan = []
     for n, ((si, state, off, renewals), book) in enumerate(zip(MATRIX, books), start=1):
-        s = STUDENTS[si]
+        s = students[si]
         due = today + timedelta(days=off) if off is not None else None
         plan.append({"n": n, "state": state, "student": s, "book": book, "due": due, "renewals": renewals,
                      "loanId": f"SAMPLE-LOAN-{n}", "requestId": f"SAMPLE-REQ-{n}",
@@ -62,9 +62,8 @@ def _loan_doc(p: dict) -> dict:
            "studentId": s["studentId"], "studentUid": s["uid"], "studentName": s["name"],
            "issueDate": p["issued"].isoformat(), "dueDate": format_due(p["due"]), "dueAt": p["due"].isoformat(),
            "status": status, "lateFeePerDay": "$1.00", "renewals": p["renewals"],
-           # free edition: the due day as a timestamp (end of the day, UTC) and the last write time
-           "dueAtTs": datetime.combine(p["due"], time(23, 59, 59), tzinfo=timezone.utc),
-           "updatedAt": datetime.combine(p["issued"], time(0, 0), tzinfo=timezone.utc), **SAMPLE}
+           "titleId": b.get("titleId"), "updatedAt": datetime.combine(p["issued"], time(0, 0), tzinfo=timezone.utc).isoformat(),
+           **SAMPLE}
     if p["state"] == "returned":
         doc.update(returnedDate=(p["due"] + timedelta(days=-2)).isoformat(), returnApprovedBy="Sample librarian")
     return doc
@@ -125,11 +124,11 @@ def apply_sample_loans(store, plan: list[dict], now: datetime) -> dict:
     return {"created": created, "unchanged": unchanged}
 
 
-def ensure_sample_loans(store, now: datetime) -> dict:
+def ensure_sample_loans(store, now: datetime, students=STUDENTS, books: list[dict] | None = None) -> dict:
     """The loader step: skips everything when the sample loans already exist (their copies are no longer on the shelf)."""
     existing = {l["id"] for l in store.list("loans", where=[("isSample", "==", True)])}
     existing |= {r["id"] for r in store.list("activeRequests", where=[("isSample", "==", True)]) if r.get("status") == "pending" and r.get("type") == "borrow"}
     if len(existing) >= len(MATRIX):
         return {"created": 0, "unchanged": len(existing)}
-    plan = plan_sample_loans(preferred_books(store), now.date())
+    plan = plan_sample_loans(books if books is not None else preferred_books(store), now.date(), students)
     return apply_sample_loans(store, plan, now)

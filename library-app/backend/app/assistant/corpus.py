@@ -1,7 +1,7 @@
 """Assistant corpus: documents and per-title coverage built from the published packs (the same data students see).
 
 Publishing is ingestion: when the admin publishes richer content (summaries, contents lists, chapter notes) the packs
-change, the index rebuilds, and the coverage level of those titles rises. Nothing here reads Firestore collections.
+change, the index rebuilds, and the coverage level of those titles rises. Nothing here reads the database.
 """
 from __future__ import annotations
 

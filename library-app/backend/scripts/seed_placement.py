@@ -5,9 +5,8 @@
     python backend/scripts/seed_placement.py
     # 2. edit the CSV in Excel, then check it (still touches nothing):
     python backend/scripts/seed_placement.py --from-csv placement-out/placement-<run>.csv
-    # 3. apply to the emulator (needs FIRESTORE_EMULATOR_HOST) or, with two explicit flags, a real project:
-    python backend/scripts/seed_placement.py --from-csv edited.csv --apply
-    python backend/scripts/seed_placement.py --apply --target project --project P --confirm-project P
+    # 3. apply to the database (DATABASE_URL):
+    python backend/scripts/seed_placement.py --apply
 
 Idempotent: a second --apply of the same input writes nothing. Copies a librarian already placed (loc.source other
 than 'seed') are left alone unless --reseed-confirmed. Geometry and the department table come from
@@ -18,7 +17,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import pathlib
 import sys
 from collections import Counter
@@ -47,12 +45,7 @@ def parse_args(argv=None):
     p.add_argument("--run-id")
     p.add_argument("--from-csv")
     p.add_argument("--apply", action="store_true")
-    p.add_argument("--max-writes-per-day", type=int, default=None,
-                   help="refuse a run that would write more (default 8000 on a real project, none on the emulator)")
     p.add_argument("--reseed-confirmed", action="store_true")
-    p.add_argument("--target", choices=["emulator", "project"], default=None)
-    p.add_argument("--project")
-    p.add_argument("--confirm-project")
     return p.parse_args(argv)
 
 
@@ -96,7 +89,7 @@ def run_id_for(assign: dict, given: str | None) -> str:
     return h[:10]
 
 
-def apply_to_db(db, cfg, assign, call_ranges, by_id, run_id, csv_path, summary, *, reseed_confirmed=False, now=None, max_writes=None) -> dict:
+def apply_to_db(db, cfg, assign, call_ranges, by_id, run_id, csv_path, summary, *, reseed_confirmed=False, now=None) -> dict:
     now = now or datetime.now(timezone.utc).isoformat(timespec="seconds")
     ids = sorted(by_id)
     existing = db.get_many("books", ids)
@@ -182,7 +175,6 @@ def apply_to_db(db, cfg, assign, call_ranges, by_id, run_id, csv_path, summary, 
         written["run"] = 1
 
     allops = book_ops + ops
-    ic.enforce_write_cap(len(allops), max_writes)
     for i in range(0, len(allops), BATCH):
         db.commit(allops[i:i + BATCH])
     written["books"] = len(book_ops)
@@ -205,12 +197,8 @@ def main(argv=None) -> int:
               "placed": placed, "totalCopies": total, "summary": summary, "plan": rep, "callRanges": len(ranges), "applied": False}
     (out / f"placement-{run_id}.summary.json").write_text(json.dumps(report, indent=2, sort_keys=True))
     if args.apply:
-        ic.guard_target(args, os.environ)
-        emulator = (args.target or "emulator") == "emulator"
-        project = os.environ.get("GCLOUD_PROJECT", "demo-library") if emulator else args.project
-        db = ic.FirestorePort(project, emulator)
-        report["applied"] = apply_to_db(db, cfg, assign, ranges, by_id, run_id, csv_path, summary, reseed_confirmed=args.reseed_confirmed,
-                                     max_writes=ic.write_cap(args.max_writes_per_day, args.target))
+        report["applied"] = apply_to_db(ic.open_store(), cfg, assign, ranges, by_id, run_id, csv_path, summary,
+                                        reseed_confirmed=args.reseed_confirmed)
     print(json.dumps(report, sort_keys=True, indent=2))
     return 0
 

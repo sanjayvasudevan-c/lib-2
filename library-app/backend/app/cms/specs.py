@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 
-from app.edition import is_full
 
 from .types import ContentSpec, Ctx, Issue
 from .validate import is_https, parse_iso
@@ -45,22 +44,13 @@ def _num(key, mn, mx):
     return F(key, "number", required=True, min=mn, max=mx)
 
 
-# Fields of the paid assistant (models, per-user deep answers, monthly budget). They exist only in the full edition; the free edition has
-# no model to configure, so its spec omits them (mirrored in frontend/src/cms/specs/settings.ts).
-PARKED_SETTINGS = ("opusPerUserPerDay", "assistantMonthlyBudgetUsd", "modelCheap", "modelDeep")
 _settings_fields = [
     F("quietStart", "text", required=True, pattern="hhmm"), F("quietEnd", "text", required=True, pattern="hhmm"),
     _num("reelSessionSize", 3, 20), _num("reelSessionsPerDay", 1, 10), _num("assistantDailyLimit", 1, 100),
-    _num("opusPerUserPerDay", 0, 20), _num("assistantMonthlyBudgetUsd", 0, 500),
-    # audit:allow model names are option labels in the settings spec; no model is called in the free edition
-    F("modelCheap", "select", required=True, options=["claude-haiku-5-5"]),
-    # audit:allow model names are option labels in the settings spec; no model is called in the free edition
-    F("modelDeep", "select", required=True, options=["claude-opus-5-5"]), _num("xpWeeklyCap", 0, 2000),
+    _num("xpWeeklyCap", 0, 2000),
     F("ambientDefault", "select", required=True, options=["soft-pad", "rain-hush", "warm-drone", "night-bells"]),
 ]
-settings = ContentSpec("settings", "config", "app",
-                       _settings_fields if is_full() else [f for f in _settings_fields if f["key"] not in PARKED_SETTINGS],
-                       title_key="quietStart")
+settings = ContentSpec("settings", "config", "app", _settings_fields, title_key="quietStart")
 
 # Loan and reminder rules (config/rules). The bounds are mirrored in app.ops.core.RULE_BOUNDS.
 loan_rules = ContentSpec("loanRules", "config", "rules", [

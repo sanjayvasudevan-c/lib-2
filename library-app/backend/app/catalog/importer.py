@@ -1,4 +1,4 @@
-"""Pure conversion of the accession register workbook into Firestore documents (no IO to Firestore)."""
+"""Pure conversion of the accession register workbook into catalog documents (no IO)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

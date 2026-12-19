@@ -12,6 +12,7 @@ def clear_samples(store, cms=None, actor: str = "samples") -> dict:
     out = {"loans": 0, "requests": 0, "locks": 0, "notifications": 0, "stats": 0, "restoredBooks": 0, "content": 0}
     loans = store.list("loans", where=[("isSample", "==", True)])
     loan_ids = {l["id"] for l in loans}
+    uids = sorted({s["uid"] for s in STUDENTS} | {l["studentUid"] for l in loans if l.get("studentUid")})
     avail: dict[str, dict] = {}
     for loan in loans:
         book = store.get("books", loan["bookId"])
@@ -40,13 +41,13 @@ def clear_samples(store, cms=None, actor: str = "samples") -> dict:
         store.delete("borrowLocks", lock["id"])
         out["locks"] += 1
     for col, field_, ids in (("notifications", "loanId", loan_ids),):
-        for n in store.list(col, where=[("uid", "in", [s["uid"] for s in STUDENTS])]):
+        for n in store.list(col, where=[("uid", "in", uids)]):
             if n.get(field_) in ids:
                 store.delete(col, n["id"])
                 out["notifications"] += 1
-    for s in STUDENTS:
-        if store.get("userStats", s["uid"]) is not None and loans:
-            store.delete("userStats", s["uid"])
+    for uid in uids:
+        if store.get("userStats", uid) is not None and loans:
+            store.delete("userStats", uid)
             out["stats"] += 1
     if cms is not None:
         out["content"] = cms.remove_samples(actor)["archived"]
