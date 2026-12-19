@@ -1,43 +1,45 @@
 """FastAPI dependency seams for the CMS routes (tests override these)."""
 from __future__ import annotations
 
-import os
-
-from fastapi import Depends, HTTPException
+from fastapi import Depends
 
 from app.cms.store import CmsStore
-from app.packs.publisher import GcsPackStorage, PackStorage, Publisher
+from app.db.base import get_session_factory
+from app.db.sql_store import SqlStore
+from app.packs.disk_storage import DiskPackStorage
+from app.packs.publisher import PackStorage, Publisher
 from app.settings import Settings, get_settings
 
 
-def get_store(settings: Settings = Depends(get_settings)) -> CmsStore:
-    from app.cms.firestore_store import FirestoreStore  # lazy: needs google-cloud-firestore
+class _DiskPublisherAdapter:
+    """Minimal PackStorage adapter backed by `DiskPackStorage` for Publisher."""
 
-    emulator = bool(os.environ.get("FIRESTORE_EMULATOR_HOST"))
-    if not emulator and settings.app_env != "prod":
-        raise HTTPException(status_code=503, detail="store_not_configured")
-    return FirestoreStore(settings.gcp_project or os.environ.get("GCLOUD_PROJECT", "demo-library"), emulator)
+    def __init__(self, root: str | None = None) -> None:
+        self._disk = DiskPackStorage(root)
+
+    def put(self, name: str, data: bytes, content_type: str = "application/octet-stream") -> dict:
+        return self._disk.put_pack(name, data, content_type=content_type)
+
+    def get(self, name: str) -> bytes | None:
+        found = self._disk.get_pack(name)
+        return found[0] if found else None
+
+    def put_manifest(self, manifest: dict) -> dict:
+        return self._disk.save_manifest(manifest)
+
+    def get_manifest(self) -> dict:
+        return self._disk.get_manifest()
+
+    def exists(self, name: str) -> bool:
+        return self._disk.get_pack(name) is not None
+
+
+def get_store(settings: Settings = Depends(get_settings)) -> CmsStore:
+    return SqlStore(get_session_factory(settings.database_url))
 
 
 def get_pack_storage(settings: Settings = Depends(get_settings), store: CmsStore = Depends(get_store)) -> PackStorage:
-    if settings.edition != "full":
-        # Free edition: pack bytes live in Firestore documents; no Cloud Storage, no bucket.
-        from app.packs.firestore_storage import FirestorePackStorage
-
-        return FirestorePackStorage(store)
-    if not settings.packs_bucket:
-        raise HTTPException(status_code=503, detail="storage_not_configured")
-    from google.cloud import storage as gcs
-
-    host = os.environ.get("FIREBASE_STORAGE_EMULATOR_HOST")
-    if host:
-        from google.auth.credentials import AnonymousCredentials
-
-        os.environ.setdefault("STORAGE_EMULATOR_HOST", f"http://{host}")
-        client = gcs.Client(project=settings.gcp_project or "demo-library", credentials=AnonymousCredentials())
-    else:
-        client = gcs.Client(project=settings.gcp_project or None)
-    return GcsPackStorage(client.bucket(settings.packs_bucket), settings.packs_bucket, host)
+    return _DiskPublisherAdapter(settings.packs_dir or None)  # type: ignore[return-value]
 
 
 def get_publisher(store: CmsStore = Depends(get_store), storage: PackStorage = Depends(get_pack_storage)) -> Publisher:
@@ -51,11 +53,10 @@ def get_cms_service(store: CmsStore = Depends(get_store), publisher: Publisher =
 
 
 def get_optional_cms_service(settings: Settings = Depends(get_settings), store: CmsStore = Depends(get_store)):
-    """CMS service for scheduler jobs; None when no packs bucket is configured (reminders must still run)."""
     from app.cms.service import CmsService
 
     try:
         publisher = Publisher(store, get_pack_storage(settings, store))
-    except HTTPException:
+    except Exception:
         return None
     return CmsService(store, publisher)

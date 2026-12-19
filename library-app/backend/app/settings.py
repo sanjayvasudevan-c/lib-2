@@ -2,40 +2,41 @@ import os
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    # Edition: `free` (Firebase Spark, no billing, no paid models) is the default; `full` re-enables parked paid paths (FUTURE.md).
-    # Any other value fails validation, so the app does not start.
-    edition: Literal["free", "full"] = "free"
-    # Fail closed: anything not explicitly 'dev' is production.
-    app_env: Literal["dev", "prod"] = "prod"
+    # Kept temporarily for backward compatibility with existing tests; all routers mount unconditionally now.
+    edition: Literal["free", "full"] = "full"
+    # Fail closed: anything not explicitly 'dev' or 'development' is production.
+    app_env: str = "prod"
     # Empty domain denies every user (fail closed).
-    college_domain: str = ""
-    cors_origins: list[str] = []
+    college_domain: str = "cit.edu.in"
+    cors_origins: list[str] = [
+        "http://localhost:8081",
+        "http://localhost:19006",
+        "http://localhost:5000",
+        "http://127.0.0.1:8081",
+        "http://127.0.0.1:5000",
+    ]
+    database_url: str = os.environ.get(
+        "DATABASE_URL",
+        "postgresql+psycopg://library:library_dev_password@127.0.0.1:5433/library_nav",
+    )
+    jwt_secret: str = os.environ.get("JWT_SECRET", "dev-insecure-change-me-in-production-32bytes")
+    internal_job_secret: str = os.environ.get("INTERNAL_JOB_SECRET", "dev-internal-job-secret")
+    packs_dir: str = os.environ.get("PACKS_DIR", "")
+    # Optional real senders (console logger used when empty).
+    brevo_api_key: str = ""
+    mail_sender: str = ""
     gcp_project: str = ""
     scheduler_sa_email: str = ""
     internal_audience: str = ""
-    # Cloud Storage bucket for packs (empty = not configured; the emulator host selects the Storage emulator).
     packs_bucket: str = ""
-    # audit:allow setting name only; free refuses a set key
-    # Transactional email (Brevo). Empty key = email off; in-app and push notices still go out.
-    # audit:allow setting name only; free refuses a set key
-    brevo_api_key: str = ""
-    mail_sender: str = ""
 
-    @model_validator(mode="after")
-    def _free_edition_has_no_paid_config(self):
-        if self.edition == "free":
-            # audit:allow setting name only; free refuses a set key
-            paid = [n for n, v in (("BREVO_API_KEY", self.brevo_api_key), ("PACKS_BUCKET", self.packs_bucket)) if v]
-            if os.environ.get("ASSISTANT_MODEL_DIR"):
-                paid.append("ASSISTANT_MODEL_DIR")
-            if paid:
-                raise ValueError(f"EDITION=free must not set {', '.join(paid)} (paid or Blaze-only service)")
-        return self
+    @property
+    def is_dev(self) -> bool:
+        return self.app_env.lower() in ("dev", "development")
 
 
 @lru_cache

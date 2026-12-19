@@ -1,10 +1,10 @@
 import logging
+import secrets
 from dataclasses import dataclass
 
 from fastapi import Depends, Header, HTTPException
-from firebase_admin import auth as firebase_auth
 
-from app.firebase import init_firebase
+from app.auth_security import decode_access_token
 from app.settings import Settings, get_settings
 
 log = logging.getLogger(__name__)
@@ -25,18 +25,9 @@ def email_in_domain(email: str, domain: str) -> bool:
     return email.rpartition("@")[2].strip().lower() == domain.strip().lower()
 
 
-def verify_firebase_token(token: str) -> dict:
-    """Test seam: wraps Firebase ID-token verification (checks revocation)."""
-    init_firebase()
-    return firebase_auth.verify_id_token(token, check_revoked=True)
-
-
-def verify_google_oidc(token: str, audience: str) -> dict:
-    """Test seam: wraps Google OIDC token verification."""
-    from google.auth.transport import requests as g_requests
-    from google.oauth2 import id_token
-
-    return id_token.verify_oauth2_token(token, g_requests.Request(), audience)
+def verify_token(token: str, secret: str) -> dict:
+    """Verify our signed JWT access token."""
+    return decode_access_token(token, secret)
 
 
 def _bearer_token(authorization: str | None) -> str:
@@ -54,9 +45,9 @@ def require_user(
 ) -> CurrentUser:
     token = _bearer_token(authorization)
     try:
-        claims = verify_firebase_token(token)
-    except Exception as exc:  # revoked, expired, invalid, cert fetch failure, anything else
-        log.warning("firebase token rejected: %s", type(exc).__name__)
+        claims = verify_token(token, settings.jwt_secret)
+    except Exception as exc:
+        log.warning("jwt token rejected: %s", type(exc).__name__)
         raise HTTPException(status_code=401, detail="invalid_token")
 
     if claims.get("email_verified") is not True:
@@ -71,7 +62,10 @@ def require_user(
         role = "student"  # fail closed: an owner without a club has no rights
     if role != "club_owner":
         club_id = None
-    return CurrentUser(uid=str(claims.get("uid") or claims.get("user_id") or ""), email=email, role=role, club_id=club_id)
+    uid = str(claims.get("uid") or claims.get("sub") or "")
+    if not uid:
+        raise HTTPException(status_code=401, detail="invalid_token")
+    return CurrentUser(uid=uid, email=email, role=role, club_id=club_id)
 
 
 def require_admin(user: CurrentUser = Depends(require_user)) -> CurrentUser:
@@ -94,18 +88,15 @@ def require_roles(*allowed: str):
 require_content_team = require_roles("admin", "editor", "club_owner")
 
 
-def require_google_oidc(
-    authorization: str | None = Header(None),
+def require_internal_secret(
+    x_internal_secret: str | None = Header(None, alias="X-Internal-Secret"),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    token = _bearer_token(authorization)
-    try:
-        claims = verify_google_oidc(token, settings.internal_audience)
-    except Exception as exc:
-        log.warning("oidc token rejected: %s", type(exc).__name__)
-        raise HTTPException(status_code=401, detail="invalid_token")
-
-    sa = settings.scheduler_sa_email
-    if not sa or claims.get("email") != sa or claims.get("email_verified") is not True:
+    expected = settings.internal_job_secret
+    if not expected or not x_internal_secret or not secrets.compare_digest(x_internal_secret, expected):
         raise HTTPException(status_code=403, detail="forbidden")
-    return claims
+    return {"actor": "internal"}
+
+
+# Backward-compatible alias for internal job routes.
+require_google_oidc = require_internal_secret

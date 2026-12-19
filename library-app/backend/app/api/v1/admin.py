@@ -1,32 +1,21 @@
+"""Admin role management backed by PostgreSQL (replaces Firebase custom claims)."""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from app import roles
-from app.auth import CurrentUser, require_admin
-from app.firebase import init_firebase
+from app.auth import CurrentUser, email_in_domain, require_admin
+from app.db.base import get_db
+from app.db.models import AuditLog, User
 from app.settings import Settings, get_settings
 
 router = APIRouter()
-
-
-def get_auth_module():
-    """Test seam: the firebase_admin.auth module, initialised."""
-    from firebase_admin import auth
-
-    init_firebase()
-    return auth
-
-
-def write_audit(entry: dict) -> None:
-    """Test seam: append to the server-only auditLog collection."""
-    from datetime import datetime, timezone
-
-    from firebase_admin import firestore
-
-    init_firebase()
-    firestore.client().collection("auditLog").add({**entry, "at": datetime.now(timezone.utc)})
 
 
 class RoleRequest(BaseModel):
@@ -36,27 +25,65 @@ class RoleRequest(BaseModel):
     clubId: str | None = None
 
 
+@router.get("/roles")
+def list_team_roles(_: CurrentUser = Depends(require_admin), db: Session = Depends(get_db)):
+    rows = db.execute(select(User).order_by(User.email)).scalars().all()
+    return [
+        {
+            "uid": u.uid,
+            "email": u.email,
+            "role": u.role,
+            "clubId": u.club_id,
+            "name": u.name,
+            "department": u.department,
+            "emailVerified": u.email_verified,
+        }
+        for u in rows
+    ]
+
+
 @router.post("/roles")
 def set_role(
     body: RoleRequest,
     user: CurrentUser = Depends(require_admin),
     settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
 ):
-    """Admin-only: grant or revoke the admin claim. Never callable with a client-written role."""
-    auth_mod = get_auth_module()
-    if body.uid == user.uid:
-        raise HTTPException(status_code=403, detail="cannot_change_own_role")
-    try:
-        result = roles.grant_role(
-            auth_mod, role=body.role, domain=settings.college_domain, uid=body.uid, email=body.email, club_id=body.clubId
-        )
-    except LookupError:
+    """Admin-only: grant or revoke a role in PostgreSQL. Never changes own role."""
+    if not body.uid and not body.email:
+        raise HTTPException(status_code=400, detail="uid_or_email_required")
+    if body.role == "club_owner" and not (body.clubId and body.clubId.strip()):
+        raise HTTPException(status_code=400, detail="club_id_required")
+
+    target: User | None = None
+    if body.uid:
+        target = db.get(User, body.uid)
+    elif body.email:
+        target = db.execute(select(User).where(User.email == body.email.strip().lower())).scalar_one_or_none()
+    if target is None:
         raise HTTPException(status_code=404, detail="user_not_found")
-    except roles.RoleError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    if result["uid"] == user.uid:
+    if target.uid == user.uid:
         raise HTTPException(status_code=403, detail="cannot_change_own_role")
-    write_audit(
-        {"actorUid": user.uid, "action": "role.set", "target": result["uid"], "summary": f"role={body.role}" + (f" club={body.clubId}" if body.clubId else "")}
+    if not email_in_domain(target.email, settings.college_domain):
+        raise HTTPException(status_code=400, detail="domain_not_allowed")
+
+    target.role = body.role
+    target.club_id = body.clubId.strip() if body.role == "club_owner" and body.clubId else None
+    db.add(
+        AuditLog(
+            id=str(uuid.uuid4()),
+            actor_uid=user.uid,
+            action="role.set",
+            target=target.uid,
+            summary=f"role={target.role}" + (f" club={target.club_id}" if target.club_id else ""),
+            data={"role": target.role, "clubId": target.club_id},
+            at=datetime.now(timezone.utc),
+        )
     )
-    return result
+    db.commit()
+    return {
+        "uid": target.uid,
+        "email": target.email,
+        "role": target.role,
+        **({"clubId": target.club_id} if target.club_id else {}),
+    }
