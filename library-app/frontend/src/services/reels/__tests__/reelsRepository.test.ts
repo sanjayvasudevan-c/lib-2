@@ -1,7 +1,4 @@
 import { loadReels } from '../reelsRepository';
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn(), setDoc: jest.fn() }));
-
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
 
 const pack = (rows: unknown[], schema = 1) => JSON.stringify({ schema, kind: 'reels', rows });
 

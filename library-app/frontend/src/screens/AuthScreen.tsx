@@ -12,7 +12,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect, Circle } from 'react-native-svg';
-import { AuthService } from '../services/authService';
+import { AccountTokens, AuthService } from '../services/authService';
+import { VerificationRequiredError } from '../services/authPolicy';
 import { APP_CONFIG } from '../config/env';
 
 // Filled Mail Icon
@@ -93,11 +94,20 @@ const GoogleIcon: React.FC = () => (
   </Svg>
 );
 
+const DOMAIN = APP_CONFIG.COLLEGE_DOMAIN || 'cit.edu.in';
+// The accounts backend/scripts/seed_local.py creates (dev quick-login only).
+const DEMO_PASSWORD = 'DemoPass123!';
+
+type AuthMode = 'signin' | 'signup' | 'verify' | 'reset';
+const SUBMIT_LABEL: Record<AuthMode, string> = { signin: 'Sign In', signup: 'Create Account', verify: 'Verify Email', reset: 'Reset Password' };
+
 export const AuthScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<'login' | 'quick'>('login');
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [authMode, setAuthMode] = useState<AuthMode>('signin');
   const [name, setName] = useState('');
+  const [token, setToken] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -109,16 +119,39 @@ export const AuthScreen: React.FC = () => {
   const safeTopPadding = Math.max(insets.top, Platform.OS === 'android' ? 28 : 20);
   const safeBottomPadding = Math.max(insets.bottom, 24);
 
+  const switchMode = (mode: AuthMode) => {
+    setErrorMessage(null);
+    setNotice(null);
+    setToken('');
+    setAuthMode(mode);
+  };
+
   const handleSubmit = async () => {
     setErrorMessage(null);
+    setNotice(null);
     setIsLoading(true);
     try {
       if (authMode === 'signup') {
         await AuthService.registerWithEmail({ email, password, name, department: 'General' });
+      } else if (authMode === 'verify') {
+        await AccountTokens.verifyEmail(token);
+        switchMode('signin');
+        setNotice('Email verified. You can sign in now.');
+      } else if (authMode === 'reset') {
+        if (!token.trim()) {
+          await AccountTokens.forgotPassword(email);
+          setNotice('If that account exists, a reset token was printed in the backend console. Paste it below with your new password.');
+        } else {
+          await AccountTokens.resetPassword(token, password);
+          setPassword('');
+          switchMode('signin');
+          setNotice('Password changed. You can sign in now.');
+        }
       } else {
         await AuthService.signInWithEmail(email, password);
       }
     } catch (err: any) {
+      if (err instanceof VerificationRequiredError) switchMode('verify');
       setErrorMessage(err?.message || 'Authentication failed. Please check your details.');
     } finally {
       setIsLoading(false);
@@ -222,45 +255,71 @@ export const AuthScreen: React.FC = () => {
           {tab === 'login' || !APP_CONFIG.ALLOW_DEV_QUICK_LOGIN ? (
             <View>
               {/* Rounded Email Input (No Border, Filled Mail Icon) */}
-              <View className="flex-row items-center bg-slate-100 rounded-full px-4 mb-3.5">
-                <MailFilledIcon color="#64748b" />
-                <TextInput
-                  placeholder="College Email"
-                  placeholderTextColor="#94a3b8"
-                  value={email}
-                  onChangeText={setEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  className="flex-1 text-slate-900 py-3.5 px-3 text-sm"
-                />
-              </View>
+              {authMode !== 'verify' && (
+                <View className="flex-row items-center bg-slate-100 rounded-full px-4 mb-3.5">
+                  <MailFilledIcon color="#64748b" />
+                  <TextInput
+                    placeholder="College Email"
+                    placeholderTextColor="#94a3b8"
+                    value={email}
+                    onChangeText={setEmail}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    className="flex-1 text-slate-900 py-3.5 px-3 text-sm"
+                  />
+                </View>
+              )}
+
+              {/* Token from the backend console (email verification, password reset) */}
+              {(authMode === 'verify' || authMode === 'reset') && (
+                <View className="flex-row items-center bg-slate-100 rounded-full px-4 mb-3.5">
+                  <LockFilledIcon color="#64748b" />
+                  <TextInput
+                    testID="auth-token"
+                    placeholder={authMode === 'verify' ? 'Verification token' : 'Reset token (leave empty to get one)'}
+                    placeholderTextColor="#94a3b8"
+                    value={token}
+                    onChangeText={setToken}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    className="flex-1 text-slate-900 py-3.5 px-3 text-sm"
+                  />
+                </View>
+              )}
 
               {/* Rounded Password Input (No Border, Filled Lock Icon, Eye Open/Closed Toggle) */}
-              <View className="flex-row items-center bg-slate-100 rounded-full px-4 mb-4">
-                <LockFilledIcon color="#64748b" />
-                <TextInput
-                  placeholder="Password"
-                  placeholderTextColor="#94a3b8"
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry={!showPassword}
-                  autoCapitalize="none"
-                  className="flex-1 text-slate-900 py-3.5 px-3 text-sm"
-                />
-                <Pressable onPress={() => setShowPassword(!showPassword)} hitSlop={10}>
-                  {showPassword ? (
-                    <EyeOpenIcon color="#475569" />
-                  ) : (
-                    <EyeClosedIcon color="#64748b" />
-                  )}
-                </Pressable>
-              </View>
+              {authMode !== 'verify' && (
+                <View className="flex-row items-center bg-slate-100 rounded-full px-4 mb-4">
+                  <LockFilledIcon color="#64748b" />
+                  <TextInput
+                    placeholder="Password"
+                    placeholderTextColor="#94a3b8"
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    className="flex-1 text-slate-900 py-3.5 px-3 text-sm"
+                  />
+                  <Pressable onPress={() => setShowPassword(!showPassword)} hitSlop={10}>
+                    {showPassword ? (
+                      <EyeOpenIcon color="#475569" />
+                    ) : (
+                      <EyeClosedIcon color="#64748b" />
+                    )}
+                  </Pressable>
+                </View>
+              )}
 
               {/* Inline Error Banner (No Border) */}
               {errorMessage && (
                 <View className="bg-rose-50 rounded-xl p-3 mb-4">
                   <Text className="text-xs font-semibold text-rose-700">{errorMessage}</Text>
+                </View>
+              )}
+              {notice && (
+                <View className="bg-sky-50 rounded-xl p-3 mb-4">
+                  <Text className="text-xs font-semibold text-sky-700">{notice}</Text>
                 </View>
               )}
 
@@ -286,23 +345,31 @@ export const AuthScreen: React.FC = () => {
                   <ActivityIndicator size="small" color="#ffffff" />
                 ) : (
                   <Text className="text-sm font-bold text-white">
-                    {authMode === 'signup' ? 'Create Account' : 'Sign In'}
+                    {authMode === 'reset' && !token.trim() ? 'Send Reset Token' : SUBMIT_LABEL[authMode]}
                   </Text>
                 )}
               </Pressable>
 
               <Pressable
-                onPress={() => {
-                  setErrorMessage(null);
-                  setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
-                }}
+                onPress={() => switchMode(authMode === 'signin' ? 'signup' : 'signin')}
                 testID="auth-mode-toggle"
-                className="w-full py-2 items-center justify-center mb-3"
+                className={`w-full py-2 items-center justify-center ${authMode === 'signin' ? '' : 'mb-3'}`}
               >
                 <Text className="text-xs font-semibold text-sky-700">
                   {authMode === 'signin' ? 'Create account' : 'Already have an account? Sign in'}
                 </Text>
               </Pressable>
+
+              {authMode === 'signin' && (
+                <View className="flex-row justify-center mb-3">
+                  <Pressable onPress={() => switchMode('verify')} testID="auth-verify-link" className="py-2 px-3">
+                    <Text className="text-xs font-semibold text-sky-700">Verify email</Text>
+                  </Pressable>
+                  <Pressable onPress={() => switchMode('reset')} testID="auth-reset-link" className="py-2 px-3">
+                    <Text className="text-xs font-semibold text-sky-700">Forgot password?</Text>
+                  </Pressable>
+                </View>
+              )}
 
               {/* Dummy Login with Google Button (No Border, Non-functional) */}
               <Pressable
@@ -323,19 +390,19 @@ export const AuthScreen: React.FC = () => {
                   Temporary Dev Accounts
                 </Text>
                 <Text className="text-[10px] font-mono text-slate-400">
-                  Pass: student123 / admin123
+                  Pass: {DEMO_PASSWORD}
                 </Text>
               </View>
 
               <Pressable
-                onPress={() => handleQuickLogin('raghu@college.edu', 'student123')}
+                onPress={() => handleQuickLogin(`student@${DOMAIN}`, DEMO_PASSWORD)}
                 disabled={isLoading}
                 className="flex-row items-center justify-between bg-sky-50 rounded-xl p-3.5 mb-2.5 active:bg-sky-100"
               >
                 <View>
-                  <Text className="text-xs font-bold text-slate-900">Raghu (Student 1)</Text>
+                  <Text className="text-xs font-bold text-slate-900">Priya (Student 1)</Text>
                   <Text className="text-[10px] font-mono text-slate-500 mt-0.5">
-                    raghu@college.edu • STU-9921
+                    {`student@${DOMAIN}`}
                   </Text>
                 </View>
                 <View className="px-3 py-1.5 rounded-full bg-sky-600">
@@ -344,14 +411,14 @@ export const AuthScreen: React.FC = () => {
               </Pressable>
 
               <Pressable
-                onPress={() => handleQuickLogin('ananya@college.edu', 'student123')}
+                onPress={() => handleQuickLogin(`student2@${DOMAIN}`, DEMO_PASSWORD)}
                 disabled={isLoading}
                 className="flex-row items-center justify-between bg-slate-100 rounded-xl p-3.5 mb-2.5 active:bg-slate-200"
               >
                 <View>
-                  <Text className="text-xs font-bold text-slate-900">Ananya (Student 2)</Text>
+                  <Text className="text-xs font-bold text-slate-900">Ravi (Student 2)</Text>
                   <Text className="text-[10px] font-mono text-slate-500 mt-0.5">
-                    ananya@college.edu • STU-9922
+                    {`student2@${DOMAIN}`}
                   </Text>
                 </View>
                 <View className="px-3 py-1.5 rounded-full bg-slate-700">
@@ -360,14 +427,14 @@ export const AuthScreen: React.FC = () => {
               </Pressable>
 
               <Pressable
-                onPress={() => handleQuickLogin('librarian@college.edu', 'admin123')}
+                onPress={() => handleQuickLogin(`admin@${DOMAIN}`, DEMO_PASSWORD)}
                 disabled={isLoading}
                 className="flex-row items-center justify-between bg-slate-900 rounded-xl p-3.5 active:bg-slate-800"
               >
                 <View>
-                  <Text className="text-xs font-bold text-white">Dr. Rao (Desk Admin)</Text>
+                  <Text className="text-xs font-bold text-white">Arun (Desk Admin)</Text>
                   <Text className="text-[10px] font-mono text-slate-300 mt-0.5">
-                    librarian@college.edu • STAFF-001
+                    {`admin@${DOMAIN}`}
                   </Text>
                 </View>
                 <View className="px-3 py-1.5 rounded-full bg-white">

@@ -1,16 +1,15 @@
-import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../../config/firebase';
+import { apiFetch } from '../apiClient';
+import { apiGet } from '../api.helpers';
 
-/** `url` (full edition, Storage) or `clip` (free edition, Firestore doc path `ambientClips/<id>`). */
-export interface AmbientTrack { id: string; label?: string; url?: string; path?: string; clip?: string }
+/** `url` is an https address or a path on the API (`/v1/packs/ambient/<file>`), which needs the session token. */
+export interface AmbientTrack { id: string; label?: string; url?: string; path?: string }
 
 let cache: AmbientTrack[] | null = null;
 
 /** The registered loops (config/ambient, one read on the first unmute, then kept for the app run). */
 export async function loadAmbientTracks(): Promise<AmbientTrack[]> {
   if (cache) return cache;
-  const snap = await getDoc(doc(db, 'config', 'ambient'));
-  const tracks = snap.exists() ? ((snap.data() as { tracks?: AmbientTrack[] }).tracks ?? []) : [];
+  const tracks = (await apiGet<{ tracks?: AmbientTrack[] }>('/v1/config/ambient')).tracks ?? [];
   cache = tracks.filter((t) => t && typeof t.id === 'string');
   return cache;
 }
@@ -22,8 +21,6 @@ export interface ClipSink {
   save(id: string, bytes: Uint8Array, contentType: string): string;
 }
 
-type BytesLike = Uint8Array | { toUint8Array(): Uint8Array };
-const toU8 = (b: BytesLike): Uint8Array => (b instanceof Uint8Array ? b : b.toUint8Array());
 const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 
 export function defaultClipSink(): ClipSink {
@@ -55,27 +52,21 @@ export function defaultClipSink(): ClipSink {
   };
 }
 
-/** Free edition: one read of `ambientClips/<id>` on the first unmute; the bytes are cached on the device after that. */
+/** Downloads an API clip on the first unmute; the file (or Blob URL) is reused after that. */
 export async function resolveClip(track: AmbientTrack, sink: ClipSink = defaultClipSink()): Promise<string | null> {
-  const m = /^ambientClips\/([A-Za-z0-9_-]+)$/.exec(track.clip ?? '');
-  if (!m || !SAFE_ID.test(track.id)) return null;
+  if (!SAFE_ID.test(track.id) || !track.url?.startsWith('/v1/packs/ambient/')) return null;
   const hit = sink.cached(track.id);
   if (hit) return hit;
-  const snap = await getDoc(doc(db, 'ambientClips', m[1]));
-  if (!snap.exists()) return null;
-  const data = (snap.data() as { data?: BytesLike; contentType?: string }).data;
-  if (!data) return null;
-  return sink.save(track.id, toU8(data), (snap.data() as { contentType?: string }).contentType ?? 'audio/mp4');
+  const bytes = await apiFetch<Uint8Array>(track.url, { as: 'bytes', timeoutMs: 30000 });
+  return sink.save(track.id, bytes, 'audio/mp4');
 }
 
-/** Registered track id to a playable source (https URL in full, local file or Blob URL from Firestore bytes in free). */
+/** Registered track id to a playable source (https URL as is; API clips become a local file or Blob URL). */
 export async function resolveAmbientSource(trackId: string, sink?: ClipSink): Promise<string | null> {
   try {
     const t = (await loadAmbientTracks()).find((x) => x.id === trackId) ?? null;
-    if (!t) return null;
-    if (t.url) return t.url;
-    if (t.clip) return await resolveClip(t, sink);
-    return null;
+    if (!t?.url) return null;
+    return t.url.startsWith('/') ? await resolveClip(t, sink) : t.url;
   } catch {
     return null;
   }

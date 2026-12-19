@@ -1,8 +1,6 @@
 import { cleanup, fireEvent, waitFor } from '@testing-library/react-native';
 import { ADMIN, OWNER, doc, renderAt } from './__fixtures__/testkit';
 
-jest.mock('../../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({}));
 const mockRepo = { getDoc: jest.fn(), saveDraft: jest.fn(), deleteDraft: jest.fn(), allIds: jest.fn() };
 const mockApi = { publish: jest.fn(), unpublish: jest.fn(), validateRemote: jest.fn() };
 jest.mock('../../../../services/cms/cmsRepository', () => ({

@@ -6,9 +6,6 @@ import { decodeCatalogPack } from '../catalogRepository';
 import { packPython, pythonRuns, requirePackPython } from '../../../tests/support/packPython';
 import { sha256Hex } from '../packs/sha256';
 
-jest.mock('../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn() }));
-
 const py = packPython();
 const root = resolve(__dirname, '../../../..');
 const xlsx = resolve(root, '../data/CIT_Library_Organized.xlsx');

@@ -3,9 +3,6 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { SimpleStack } from '../../nav/SimpleStack';
 import { TechWeeklyScreen } from '../TechWeeklyScreen';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn() }));
-
 const mockIssue = (week: string, title: string) => ({
   week, title, intro: 'Intro text', sample: week === '2026-W50',
   items: [

@@ -1,11 +1,9 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
+import { API_URL } from '../../config/api';
 import { APP_CONFIG } from '../../config/env';
-import { isFree } from '../../config/edition';
 import { AuthService } from '../../services/authService';
-import { listMyNotifications } from '../../services/notificationRepository';
 import { firestoreManifestSource } from '../../services/packs/manifest';
-import { getMyStats } from '../../services/statsRepository';
 import { UserProfile } from '../../types';
 import { consoleApi, JobName, SAMPLE_STEPS } from './consoleApi';
 import { CONSOLE_IDENTITIES } from './identities';
@@ -83,28 +81,14 @@ export const TestConsoleScreen: React.FC<TestConsoleProps> = ({ user, host, onCl
       log(`${name}: ${JSON.stringify(await consoleApi.runJob(name)).slice(0, 200)}`);
     });
 
-  // Free edition: notices and stats are computed on this device, so the jobs become "recompute my ..." buttons.
-  const recomputeNotices = () =>
-    guarded(async () => {
-      const items = await listMyNotifications();
-      log(`notices: ${items.length} computed on this device, ${items.filter((n) => !n.readAt).length} unread`);
-    });
-
-  const recomputeStats = () =>
-    guarded(async () => {
-      const s = await getMyStats();
-      log(s ? `stats: ${JSON.stringify(s).slice(0, 200)}` : 'stats: nothing to compute yet (no loans)');
-    });
-
   const runHealth = () =>
     guarded(async () => {
       const out: string[] = [];
       try {
         const h = await consoleApi.devHealth();
-        out.push(`API: ok (app env ${h.appEnv}, project ${h.project})`);
-        out.push(`Firestore: ${h.firestore.ok ? 'ok' : 'FAIL'} ${String(h.firestore.detail)}`);
-        out.push(`Auth emulator: ${h.auth.ok ? 'ok' : 'FAIL'} ${String(h.auth.detail)}`);
-        out.push(`Rules: version ${h.rules.version} (${h.rules.source} ${h.rules.sha256})`);
+        out.push(`API: ok (app env ${h.appEnv})`);
+        out.push(`Database: ${h.database.ok ? 'ok' : 'FAIL'} ${String(h.database.detail)}`);
+        out.push(`Pack storage: ${h.packs.ok ? 'ok' : 'FAIL'} ${String(h.packs.detail)}`);
       } catch (e) {
         out.push(`API: FAIL ${errText(e)}`);
       }
@@ -128,11 +112,11 @@ export const TestConsoleScreen: React.FC<TestConsoleProps> = ({ user, host, onCl
         </Pressable>
       </View>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 80 }}>
-        <Text className="text-xs text-amber-700 mb-3">Development build only. Uses emulator and mock data.</Text>
+        <Text className="text-xs text-amber-700 mb-3">Development build only. Uses local demo data.</Text>
 
         <Section title="Build info">
-          <Text className="text-xs text-slate-700">{`App env: ${APP_CONFIG.APP_ENV}   Data: ${APP_CONFIG.DATA_PROVIDER}   Emulators: ${APP_CONFIG.USE_EMULATORS ? 'on' : 'off'}`}</Text>
-          <Text className="text-xs text-slate-700">{`Backend: ${APP_CONFIG.BACKEND_URL}`}</Text>
+          <Text className="text-xs text-slate-700">{`App env: ${APP_CONFIG.APP_ENV}   Data: ${APP_CONFIG.DATA_PROVIDER}`}</Text>
+          <Text className="text-xs text-slate-700">{`Backend: ${API_URL}`}</Text>
           <Text testID="console-who" className="text-xs text-slate-700">{`Signed in: ${user.email} (${user.role}${user.clubId ? `, club ${user.clubId}` : ''}) uid ${user.uid}`}</Text>
           <Text className="text-xs text-slate-700">{`Packs: ${packs}`}</Text>
         </Section>
@@ -158,17 +142,8 @@ export const TestConsoleScreen: React.FC<TestConsoleProps> = ({ user, host, onCl
                 )}
               </View>
               <View className="flex-row flex-wrap">
-                {isFree() ? (
-                  <>
-                    <Button id="job-morning" label="Recompute my notices" disabled={busy} onPress={() => void recomputeNotices()} />
-                    <Button id="job-nightly" label="Recompute my stats" disabled={busy} onPress={() => void recomputeStats()} />
-                  </>
-                ) : (
-                  <>
-                    <Button id="job-morning" label="Run morning job" disabled={busy} onPress={() => void job('morning')} />
-                    <Button id="job-nightly" label="Run nightly job" disabled={busy} onPress={() => void job('nightly')} />
-                  </>
-                )}
+                <Button id="job-morning" label="Run morning job" disabled={busy} onPress={() => void job('morning')} />
+                <Button id="job-nightly" label="Run nightly job" disabled={busy} onPress={() => void job('nightly')} />
                 <Button id="job-publish-due" label="Run publish-due" disabled={busy} onPress={() => void job('publish-due')} />
               </View>
             </View>

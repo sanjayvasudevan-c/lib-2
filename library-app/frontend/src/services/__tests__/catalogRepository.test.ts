@@ -3,11 +3,9 @@ import { memoryPackStore } from '../packs/packStore';
 import { sha256Hex } from '../packs/sha256';
 import { getAvailability, invalidateAvailability } from '../availabilityRepository';
 
-jest.mock('../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn() }));
 const mockManifest = { get: jest.fn() };
 jest.mock('../packs/manifest', () => ({ get firestoreManifestSource() { return mockManifest; } }));
-jest.mock('../../config/env', () => ({ APP_CONFIG: { DATA_PROVIDER: 'firestore' } }));
+jest.mock('../../config/env', () => ({ APP_CONFIG: { DATA_PROVIDER: 'api' } }));
 
 const COLS = ['id', 'title', 'authors', 'year', 'depts', 'callNo', 'copies', 'issuable', 'hasContent', 'acc0', 'sec'];
 const pack = {

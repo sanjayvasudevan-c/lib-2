@@ -1,7 +1,4 @@
-import { collection, doc, getDocs, limit, orderBy, query, updateDoc } from 'firebase/firestore';
-import { db } from '../config/firebase';
-import { apiFetch } from './apiClient';
-import { isFree } from '../config/edition';
+import { apiGet, apiPost, seg } from './api.helpers';
 import type { BookRequest, RequestStatus } from './requestRepository';
 
 export interface InsightTerm { term: string; count: number }
@@ -21,36 +18,27 @@ export interface RecomputeReport {
 
 const STATUSES: RequestStatus[] = ['open', 'ordered', 'arrived', 'declined'];
 
-/** All requests, most votes first (admin read; one query, at most 100 rows). */
+/** All requests, most votes first (admin only; at most 100 rows). */
 export async function listAllRequests(): Promise<BookRequest[]> {
-  const snap = await getDocs(query(collection(db, 'bookRequests'), orderBy('voteCount', 'desc'), limit(100)));
-  return snap.docs.map((d) => {
-    const v = d.data() as Record<string, any>;
-    return {
-      id: d.id,
+  const { requests } = await apiGet<{ requests: Record<string, any>[] }>('/v1/requests?all=true');
+  return requests
+    .map((v) => ({
+      id: String(v.id),
       title: String(v.title ?? ''),
       author: typeof v.author === 'string' ? v.author : undefined,
       topic: typeof v.topic === 'string' ? v.topic : undefined,
-      status: STATUSES.includes(v.status) ? v.status : 'open',
+      status: STATUSES.includes(v.status) ? (v.status as RequestStatus) : 'open',
       voteCount: Number(v.voteCount ?? 0),
       adminNote: typeof v.adminNote === 'string' ? v.adminNote : undefined
-    };
-  });
+    }))
+    .sort((a, b) => b.voteCount - a.voteCount)
+    .slice(0, 100);
 }
 
-const post = <T>(path: string, body?: unknown) =>
-  apiFetch<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}), timeoutMs: 60000 });
-
-// Free edition: the admin updates the request document directly (the rules allow status and adminNote for admins only).
-const setRequestStatusFree = async (id: string, status: RequestStatus, adminNote?: string) => {
-  await updateDoc(doc(db, 'bookRequests', id), { status, ...(adminNote ? { adminNote } : {}) });
-  return { id, status, ...(adminNote ? { adminNote } : {}) };
-};
-
 export const setRequestStatus = (id: string, status: RequestStatus, adminNote?: string) =>
-  isFree() ? setRequestStatusFree(id, status, adminNote) : post<{ id: string; status: string; adminNote?: string }>(`/v1/admin/requests/${encodeURIComponent(id)}/status`, { status, ...(adminNote ? { adminNote } : {}) });
-export const getInsights = (weeks = 8) => apiFetch<Insights>(`/v1/admin/insights?weeks=${weeks}`);
-export const recomputeRoadmaps = () => post<RecomputeReport>('/v1/admin/roadmaps/recompute');
+  apiPost<{ id: string; status: string; adminNote?: string }>(`/v1/admin/requests/${seg(id)}/status`, { status, ...(adminNote ? { adminNote } : {}) });
+export const getInsights = (weeks = 8) => apiGet<Insights>(`/v1/admin/insights?weeks=${weeks}`);
+export const recomputeRoadmaps = () => apiPost<RecomputeReport>('/v1/admin/roadmaps/recompute', {}, 60000);
 
 const cell = (v: unknown): string => {
   const s = String(v ?? '');

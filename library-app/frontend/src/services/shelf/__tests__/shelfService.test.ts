@@ -1,5 +1,3 @@
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn() }));
 
 import { indexOf, CatalogTitle } from '../../catalogRepository';
 import { neighboursFrom } from '../shelfService';

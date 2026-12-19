@@ -5,27 +5,24 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_EDITION": "free",
         "EXPO_PUBLIC_APP_ENV": "development",
         "EXPO_PUBLIC_ALLOW_DEV_QUICK_LOGIN": "true",
-        "EXPO_PUBLIC_BACKEND_URL": "http://10.0.2.2:8000"
+        "EXPO_PUBLIC_API_URL": "http://10.0.2.2:8765"
       }
     },
     "preview": {
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_EDITION": "free",
         "EXPO_PUBLIC_APP_ENV": "preview",
         "EXPO_PUBLIC_ALLOW_DEV_QUICK_LOGIN": "false",
-        "EXPO_PUBLIC_BACKEND_URL": "https://REPLACE-ME-preview-api.example.com"
+        "EXPO_PUBLIC_API_URL": "https://REPLACE-ME-preview-api.example.com"
       }
     },
     "production": {
       "env": {
-        "EXPO_PUBLIC_EDITION": "free",
         "EXPO_PUBLIC_APP_ENV": "production",
         "EXPO_PUBLIC_ALLOW_DEV_QUICK_LOGIN": "false",
-        "EXPO_PUBLIC_BACKEND_URL": "https://REPLACE-ME-api.example.com"
+        "EXPO_PUBLIC_API_URL": "https://REPLACE-ME-api.example.com"
       }
     }
   }

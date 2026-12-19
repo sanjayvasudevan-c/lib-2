@@ -1,46 +1,43 @@
-const mockGetDoc = jest.fn();
-jest.mock('firebase/firestore', () => ({ doc: (_db: unknown, ...p: string[]) => ({ path: p.join('/') }), getDoc: (r: unknown) => mockGetDoc(r) }));
-jest.mock('../../../config/firebase', () => ({ db: {} }));
+const mockFetch = jest.fn();
+jest.mock('../../apiClient', () => ({ apiFetch: (...a: unknown[]) => mockFetch(...a) }));
 
 import { ClipSink, resetAmbientForTests, resolveAmbientSource } from '../ambientSources';
 
-const snap = (data: any) => ({ exists: () => data != null, data: () => data });
 const memorySink = (): ClipSink & { saved: Record<string, Uint8Array> } => {
   const saved: Record<string, Uint8Array> = {};
   return { saved, cached: (id) => (saved[id] ? `file:///${id}.m4a` : null), save: (id, b) => { saved[id] = b; return `file:///${id}.m4a`; } };
 };
-const configWith = (tracks: unknown[]) => (ref: { path: string }) =>
-  Promise.resolve(ref.path === 'config/ambient' ? snap({ tracks }) : ref.path === 'ambientClips/soft-pad'
-    ? snap({ data: { toUint8Array: () => new Uint8Array([1, 2, 3]) }, contentType: 'audio/mp4' }) : snap(null));
+const server = (tracks: unknown[]) => (path: string) => {
+  if (path === '/v1/config/ambient') return Promise.resolve({ tracks });
+  if (path === '/v1/packs/ambient/soft-pad.m4a') return Promise.resolve(new Uint8Array([1, 2, 3]));
+  return Promise.reject(new Error('not_found'));
+};
 
-beforeEach(() => { mockGetDoc.mockReset(); resetAmbientForTests(); });
+beforeEach(() => { mockFetch.mockReset(); resetAmbientForTests(); });
 
 describe('ambient sources', () => {
-  it('full edition: a track with a url resolves to that url, no clip read', async () => {
-    mockGetDoc.mockImplementation(configWith([{ id: 'soft-pad', url: 'https://x/y.m4a' }]));
+  it('an https track resolves to that url, no clip read', async () => {
+    mockFetch.mockImplementation(server([{ id: 'soft-pad', url: 'https://x/y.m4a' }]));
     expect(await resolveAmbientSource('soft-pad', memorySink())).toBe('https://x/y.m4a');
-    expect(mockGetDoc).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
-  it('free edition: reads the clip doc once, caches the bytes, second unmute reads nothing', async () => {
-    mockGetDoc.mockImplementation(configWith([{ id: 'soft-pad', clip: 'ambientClips/soft-pad' }]));
+  it('an API clip is downloaded once, cached, and the second unmute reads nothing', async () => {
+    mockFetch.mockImplementation(server([{ id: 'soft-pad', url: '/v1/packs/ambient/soft-pad.m4a' }]));
     const sink = memorySink();
     expect(await resolveAmbientSource('soft-pad', sink)).toBe('file:///soft-pad.m4a');
     expect(Array.from(sink.saved['soft-pad'])).toEqual([1, 2, 3]);
-    expect(mockGetDoc).toHaveBeenCalledTimes(2); // config/ambient + the clip
+    expect(mockFetch).toHaveBeenCalledTimes(2); // config/ambient + the clip
     expect(await resolveAmbientSource('soft-pad', sink)).toBe('file:///soft-pad.m4a');
-    expect(mockGetDoc).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 
-  it('unknown track, missing clip doc, bad clip path and read errors resolve to null', async () => {
-    mockGetDoc.mockImplementation(configWith([{ id: 'a', clip: 'ambientClips/a' }, { id: 'b', clip: '../evil' }, { id: 'c' }]));
+  it('unknown track, missing clip, bad clip path and read errors resolve to null', async () => {
+    mockFetch.mockImplementation(server([{ id: 'a', url: '/v1/packs/ambient/a.m4a' }, { id: 'b', url: '/v1/admin/x' }, { id: 'c' }]));
     const sink = memorySink();
-    expect(await resolveAmbientSource('nope', sink)).toBeNull();
-    expect(await resolveAmbientSource('a', sink)).toBeNull();
-    expect(await resolveAmbientSource('b', sink)).toBeNull();
-    expect(await resolveAmbientSource('c', sink)).toBeNull();
+    for (const id of ['nope', 'a', 'b', 'c']) expect(await resolveAmbientSource(id, sink)).toBeNull();
     resetAmbientForTests();
-    mockGetDoc.mockRejectedValue(new Error('offline'));
+    mockFetch.mockRejectedValue(new Error('offline'));
     expect(await resolveAmbientSource('a', sink)).toBeNull();
   });
 });

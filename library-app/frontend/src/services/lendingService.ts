@@ -14,7 +14,7 @@ import { FirestoreLendingRepository } from './firestoreAdapter';
 type LendingListener = () => void;
 
 /**
- * Async Local Mock implementation of ILendingRepository modeling Cloud Firestore
+ * Async Local Mock implementation of ILendingRepository
  * collections (`activeRequests`, `loans`) and transactional custody checks 1:1.
  */
 class LocalLendingRepository implements ILendingRepository {
@@ -103,7 +103,7 @@ class LocalLendingRepository implements ILendingRepository {
   ): Promise<ActiveRequest> {
     const identity = this.resolveStudentIdentity(studentId, studentName);
 
-    // Authoritative custody check mirroring Firestore transaction read
+    // Authoritative custody check mirroring the server transaction read
     const liveBook = await LibraryApiService.getBookById(book.id);
     if (!liveBook) {
       throw new Error('Book copy no longer exists in catalog.');
@@ -376,6 +376,6 @@ class LocalLendingRepository implements ILendingRepository {
 }
 
 export const LendingService: ILendingRepository =
-  APP_CONFIG.DATA_PROVIDER === 'firestore'
+  APP_CONFIG.DATA_PROVIDER === 'api'
     ? new FirestoreLendingRepository()
     : new LocalLendingRepository();

@@ -3,8 +3,6 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ExploreStack } from '../ExploreStack';
 import { indexOf, CatalogTitle } from '../../../services/catalogRepository';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn() }));
 jest.mock('../../../services/availabilityRepository', () => ({
   availableFor: jest.fn().mockResolvedValue({ available: 1, backOn: undefined })
 }));

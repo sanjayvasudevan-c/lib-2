@@ -9,7 +9,7 @@ import { confirmTask, createReshelveTask, listPendingTasks, refreshTaskSuggestio
 import { ReshelveTask } from '../../services/shelf/types';
 import { ReshelveItem, getTodayIso, itemFromTask, loadReshelveQueue, mergeTasksIntoQueue, saveReshelveQueue } from './reshelveStorage';
 
-const SHELF_MEMORY = APP_CONFIG.DATA_PROVIDER === 'firestore';
+const SHELF_MEMORY = APP_CONFIG.DATA_PROVIDER === 'api';
 const FULL_MESSAGE = 'That spot just filled up. Showing the next best spot.';
 
 function taskFromItem(item: ReshelveItem): ReshelveTask {

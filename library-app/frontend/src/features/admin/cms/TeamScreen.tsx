@@ -3,7 +3,6 @@ import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { cmsRepository } from '../../../services/cms/cmsRepository';
 import { cmsApi } from '../../../services/cms/cmsApi';
 import { useStack } from '../../nav/SimpleStack';
-import { adminServerAvailable } from './adminServer';
 import { errText } from './session';
 
 const ROLES = [
@@ -30,7 +29,6 @@ export const TeamScreen: React.FC = () => {
     };
   }, []);
 
-  const serverOk = adminServerAvailable();
   const needsClub = role === 'club_owner' && !clubId;
   const valid = /\S+@\S+\.\S+/.test(email.trim()) && !needsClub;
 
@@ -53,16 +51,6 @@ export const TeamScreen: React.FC = () => {
       <Text className="text-lg font-black text-slate-900 mb-1">Team and club accounts</Text>
       <Text className="text-xs text-slate-500 mb-4">Give a person a role by email. They must have signed in to the app once. Changes apply at their next sign-in.</Text>
 
-      {!serverOk ? (
-        <View testID="team-owner-note" className="bg-white rounded-xl p-3 mb-3">
-          <Text className="text-sm font-bold text-slate-900 mb-1">Roles are set from the library computer</Text>
-          <Text className="text-xs text-slate-600 mb-1">The app cannot change roles by itself. On the library computer, run:</Text>
-          <Text selectable className="text-xs text-slate-800 mb-1">python backend/scripts/set_role.py --email name@college.edu --role editor</Text>
-          <Text className="text-xs text-slate-600">Roles: admin, editor, club_owner (add --club-id) or student. Add --dry-run to preview. The person signs in again to pick it up.</Text>
-        </View>
-      ) : null}
-
-      {serverOk ? (
         <>
       <Text className="text-xs font-bold text-slate-700 mb-1">Email</Text>
       <TextInput testID="team-email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="name@college.edu" placeholderTextColor="#94a3b8" className="bg-white text-slate-900 px-3 py-2 rounded-lg text-sm mb-3" />
@@ -96,7 +84,6 @@ export const TeamScreen: React.FC = () => {
         <Text className="text-sm font-bold text-white">Save role</Text>
       </Pressable>
         </>
-      ) : null}
 
       <Pressable testID="team-clubs" onPress={() => stack.push('list', { type: 'club' })} className="mt-6 bg-white rounded-xl p-3">
         <Text className="text-sm font-bold text-sky-700">Manage clubs</Text>

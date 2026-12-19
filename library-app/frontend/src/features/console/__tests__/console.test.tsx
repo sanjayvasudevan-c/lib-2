@@ -10,7 +10,7 @@ const mockApi = {
 const mockAuth = { signOut: jest.fn(), signInWithEmail: jest.fn() };
 const mockManifest = { get: jest.fn() };
 jest.mock('../consoleApi', () => ({
-  SAMPLE_STEPS: ['accounts', 'catalog', 'placement', 'summaries', 'topics', 'content', 'packs', 'loans'],
+  SAMPLE_STEPS: ['content', 'packs', 'loans'],
   consoleApi: {
     devHealth: (...a: unknown[]) => mockApi.devHealth(...a),
     loadStep: (...a: unknown[]) => mockApi.loadStep(...a),
@@ -63,7 +63,7 @@ describe('TestConsoleScreen', () => {
   it('switches identity: sign out, then sign in with the seeded password', async () => {
     const r = await ui();
     await fireEvent.press(r.getByTestId('identity-editor'));
-    await waitFor(() => expect(mockAuth.signInWithEmail).toHaveBeenCalledWith('editor@college.edu', 'editor123'));
+    await waitFor(() => expect(mockAuth.signInWithEmail).toHaveBeenCalledWith('editor@cit.edu.in', 'DemoPass123!'));
     expect(mockAuth.signOut).toHaveBeenCalled();
   });
 
@@ -71,12 +71,12 @@ describe('TestConsoleScreen', () => {
     const r = await ui();
     await fireEvent.press(r.getByTestId('load-samples'));
     await waitFor(() => expect(r.getByText('Sample data loaded.')).toBeTruthy());
-    expect(mockApi.loadStep.mock.calls.map((c) => c[0])).toEqual(['accounts', 'catalog', 'placement', 'summaries', 'topics', 'content', 'packs', 'loans']);
+    expect(mockApi.loadStep.mock.calls.map((c) => c[0])).toEqual(['content', 'packs', 'loans']);
   });
 
   it('stops at the first failing step and shows the error', async () => {
     mockApi.loadStep.mockImplementation(async (n: string) => {
-      if (n === 'catalog') throw new Error('boom');
+      if (n === 'packs') throw new Error('boom');
       return { step: n, result: {} };
     });
     const r = await ui();
@@ -93,39 +93,12 @@ describe('TestConsoleScreen', () => {
     await waitFor(() => expect(mockApi.clearSamples).toHaveBeenCalledTimes(1));
   });
 
-  describeEdition('full', 'jobs', () => {
+  describe('jobs', () => {
     it('job buttons call the job routes', async () => {
       const r = await ui();
       await fireEvent.press(r.getByTestId('job-morning'));
       await waitFor(() => expect(mockApi.runJob).toHaveBeenCalledWith('morning'));
       expect(r.getByText('Run morning job')).toBeTruthy();
-    });
-  });
-
-  describeEdition('free', 'jobs', () => {
-    it('morning and nightly become on-device recomputes; no server job is called', async () => {
-      mockNotices.mockResolvedValue([{ id: 'a', readAt: null }, { id: 'b', readAt: '2026-01-01' }]);
-      mockStats.mockResolvedValue({ xp: 40, level: 1 });
-      const r = await ui();
-      expect(r.getByText('Recompute my notices')).toBeTruthy();
-      expect(r.getByText('Recompute my stats')).toBeTruthy();
-      expect(r.queryByText('Run morning job')).toBeNull();
-      await fireEvent.press(r.getByTestId('job-morning'));
-      expect(await r.findByText(/notices: 2 computed on this device, 1 unread/)).toBeTruthy();
-      await fireEvent.press(r.getByTestId('job-nightly'));
-      expect(await r.findByText(/stats: \{"xp":40/)).toBeTruthy();
-      expect(mockApi.runJob).not.toHaveBeenCalled();
-      expect(r.queryByTestId('job-weekly')).toBeNull();
-    });
-
-    it('health never probes Storage', async () => {
-      mockApi.devHealth.mockResolvedValue({ appEnv: 'dev', project: 'demo-library', firestore: { ok: true, detail: 'reachable' },
-        auth: { ok: true, detail: 'reachable' }, packs: { ok: true, detail: null }, rules: { version: '2', sha256: 'abc', source: 'generated' } });
-      mockManifest.get.mockResolvedValue({ packs: { catalog: { v: 3 } } });
-      const r = await ui();
-      await fireEvent.press(r.getByTestId('run-health'));
-      expect(await r.findByText(/Packs manifest: ok/)).toBeTruthy();
-      expect(r.queryByText(/storage/i)).toBeNull();
     });
   });
 
@@ -137,14 +110,12 @@ describe('TestConsoleScreen', () => {
   });
 
   it('health shows a passing and a failing probe', async () => {
-    mockApi.devHealth.mockResolvedValue({ appEnv: 'dev', project: 'demo-library', firestore: { ok: true, detail: 'reachable' },
-      auth: { ok: false, detail: 'down' }, packs: { ok: true, detail: null }, rules: { version: '2', sha256: 'abc', source: 'generated' } });
+    mockApi.devHealth.mockResolvedValue({ appEnv: 'dev', database: { ok: true, detail: 'reachable' }, packs: { ok: false, detail: 'down' } });
     mockManifest.get.mockResolvedValue({ packs: { catalog: { v: 3 } } });
     const r = await ui();
     await fireEvent.press(r.getByTestId('run-health'));
     await waitFor(() => expect(r.getByText(/Packs manifest: ok \(catalog v3\)/)).toBeTruthy());
-    expect(r.getByText(/Firestore: ok/)).toBeTruthy();
-    expect(r.getByText(/Auth emulator: FAIL down/)).toBeTruthy();
-    expect(r.getByText(/Rules: version 2/)).toBeTruthy();
+    expect(r.getByText(/Database: ok/)).toBeTruthy();
+    expect(r.getByText(/FAIL down/)).toBeTruthy();
   });
 });

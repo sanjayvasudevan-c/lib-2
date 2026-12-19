@@ -3,15 +3,8 @@ import {
   stageTitleIds
 } from '../roadmapRepository';
 
-const mockSetDoc = jest.fn();
-const mockGetDoc = jest.fn();
-jest.mock('../../config/firebase', () => ({ db: {}, auth: { currentUser: { uid: 'u1' } } }));
-jest.mock('firebase/firestore', () => ({
-  doc: (...a: unknown[]) => ({ path: a.slice(1).join('/') }),
-  getDoc: (...a: unknown[]) => mockGetDoc(...a),
-  setDoc: (...a: unknown[]) => mockSetDoc(...a)
-}));
-jest.mock('../apiClient', () => ({ apiFetch: jest.fn() }));
+const mockFetch = jest.fn();
+jest.mock('../apiClient', () => ({ apiFetch: (...a: unknown[]) => mockFetch(...a) }));
 
 const stage = (id: string, extra: Record<string, unknown> = {}) => ({ id, title: id.toUpperCase(), topics: ['t'], coverage: 'good', ...extra });
 const pack = (rows: unknown[]) => JSON.stringify({ schema: 1, rows });
@@ -65,21 +58,23 @@ describe('stage helpers', () => {
 
 describe('progress', () => {
   it('reads status and custom stages of one roadmap from users/{uid}/private/roadmapProgress', async () => {
-    mockGetDoc.mockResolvedValue({ exists: () => true, data: () => ({ roadmaps: { r: { progress: { a: 'done', b: 'weird' }, custom: [{ id: 'c1', title: 'Mine', afterStageId: 'a', coverage: 'thin', suggestedTitleIds: ['T1'] }, { nope: 1 }] }, other: {} } }) });
+    mockFetch.mockResolvedValue({ roadmaps: { r: { progress: { a: 'done', b: 'weird' }, custom: [{ id: 'c1', title: 'Mine', afterStageId: 'a', coverage: 'thin', suggestedTitleIds: ['T1'] }, { nope: 1 }] }, other: {} } });
     const p = await getProgress('r');
+    expect(mockFetch).toHaveBeenCalledWith('/v1/users/me/private/roadmapProgress');
     expect(p.status).toEqual({ a: 'done' });
     expect(p.custom).toHaveLength(1);
     expect(p.custom[0]).toMatchObject({ id: 'c1', afterStageId: 'a', coverage: 'thin', suggestedTitleIds: ['T1'] });
   });
   it('returns empty progress when the doc is missing', async () => {
-    mockGetDoc.mockResolvedValue({ exists: () => false });
+    mockFetch.mockResolvedValue({});
     expect(await getProgress('r')).toEqual({ status: {}, custom: [] });
   });
   it('merge-writes only the one stage status (never the server-written custom list)', async () => {
+    mockFetch.mockResolvedValue({});
     await setStageStatus('r', 'a', 'done', new Date('2026-01-01T00:00:00Z'));
-    const [ref, data, opts] = mockSetDoc.mock.calls[0];
-    expect(ref.path).toBe('users/u1/private/roadmapProgress');
-    expect(data).toEqual({ roadmaps: { r: { progress: { a: 'done' }, lastActiveAt: '2026-01-01T00:00:00.000Z' } } });
-    expect(opts).toEqual({ merge: true });
+    const [path, init] = mockFetch.mock.calls[0];
+    expect(path).toBe('/v1/users/me/private/roadmapProgress?merge=true');
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(init.body)).toEqual({ roadmaps: { r: { progress: { a: 'done' }, lastActiveAt: '2026-01-01T00:00:00.000Z' } } });
   });
 });

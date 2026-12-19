@@ -1,29 +1,12 @@
-import {
-  collection,
-  collectionGroup,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  query,
-  setDoc,
-  updateDoc,
-  where
-} from 'firebase/firestore';
-import { auth, db } from '../config/firebase';
 import { Book, BookReview } from '../types';
+import { apiGet, apiPut, qs, seg } from './api.helpers';
+import { requireUid } from './session';
 
 const REVIEW_LIMIT = 50;
 
 /** Reviews belong to the title; legacy demo copies without a titleId review under their own id. */
 export function reviewKey(book: Pick<Book, 'id' | 'titleId'>): string {
   return book.titleId ?? book.id;
-}
-
-function requireUid(): string {
-  const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Please sign in again.');
-  return uid;
 }
 
 function toReview(uid: string, d: Record<string, any>): BookReview {
@@ -44,18 +27,16 @@ export interface ReviewSummary {
   ratingsCount: number;
 }
 
+const base = (titleKey: string) => `/v1/titles/${seg(titleKey)}/reviews`;
+
 /**
- * titles/{titleKey}/reviews/{uid}: one review per student per title (so copy 1 and copy 2 share it).
- * The average is computed from up to 50 visible reviews (a server aggregate arrives with the engagement phase).
+ * One review per student per title (so copy 1 and copy 2 share it).
+ * The average is computed from up to 50 visible reviews.
  */
 export const ReviewRepository = {
   async getReviews(titleKey: string, max = REVIEW_LIMIT): Promise<ReviewSummary> {
-    const snap = await getDocs(
-      query(collection(db, 'titles', titleKey, 'reviews'), where('status', '==', 'visible'), limit(Math.min(max, REVIEW_LIMIT)))
-    );
-    const reviews = snap.docs
-      .map((d) => toReview(d.id, d.data()))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const rows = await apiGet<Record<string, any>[]>(`${base(titleKey)}${qs({ limit: Math.min(max, REVIEW_LIMIT) })}`);
+    const reviews = rows.map((d) => toReview(d.uid, d)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const sum = reviews.reduce((n, r) => n + r.rating, 0);
     return {
       reviews,
@@ -66,51 +47,31 @@ export const ReviewRepository = {
 
   async getMyReview(titleKey: string): Promise<BookReview | null> {
     const uid = requireUid();
-    const snap = await getDoc(doc(db, 'titles', titleKey, 'reviews', uid));
-    return snap.exists() ? toReview(uid, snap.data()) : null;
+    const d = await apiGet<Record<string, any> | null>(`${base(titleKey)}/me`);
+    return d ? toReview(uid, d) : null;
   },
 
+  /** The server takes the author from the session, so `studentId` and `studentName` are not sent. */
   async upsertMyReview(
     titleKey: string,
     input: { studentId: string; studentName: string; rating: number; comment: string }
   ): Promise<BookReview> {
     const uid = requireUid();
-    const ref = doc(db, 'titles', titleKey, 'reviews', uid);
-    const now = new Date().toISOString();
     const rating = Math.min(5, Math.max(1, Math.round(input.rating)));
     const comment = input.comment.trim().slice(0, 1000);
-    const existing = await getDoc(ref);
-    if (existing.exists()) {
-      await updateDoc(ref, { rating, comment, studentName: input.studentName, updatedAt: now });
-    } else {
-      await setDoc(ref, {
-        uid,
-        titleId: titleKey,
-        studentId: input.studentId,
-        studentName: input.studentName,
-        rating,
-        comment,
-        createdAt: now,
-        updatedAt: now,
-        status: 'visible',
-        helpfulCount: 0,
-        reportCount: 0
-      });
-    }
-    return toReview(uid, (await getDoc(ref)).data()!);
+    return toReview(uid, await apiPut<Record<string, any>>(`${base(titleKey)}/me`, { rating, comment }));
   },
 
-  /** All of the caller's own reviews (collection-group query filtered by uid, as the rules require). */
   async getMyReviews(): Promise<{ titleKey: string; review: BookReview }[]> {
     const uid = requireUid();
-    const snap = await getDocs(query(collectionGroup(db, 'reviews'), where('uid', '==', uid), limit(100)));
-    return snap.docs
-      .map((d) => ({ titleKey: d.ref.parent.parent!.id, review: toReview(uid, d.data()) }))
+    const rows = await apiGet<Record<string, any>[]>('/v1/reviews/mine');
+    return rows
+      .map((d) => ({ titleKey: String(d.titleId), review: toReview(uid, d) }))
       .sort((a, b) => b.review.createdAt.localeCompare(a.review.createdAt));
   }
 };
 
-/** In-memory reviews for the local mock data provider (no Firebase). */
+/** In-memory reviews for the local mock data provider (no server). */
 const localReviews = new Map<string, BookReview>(); // `${titleKey}|${uid}`
 const LOCAL_UID = 'local-user';
 export const LocalReviewRepository: typeof ReviewRepository = {

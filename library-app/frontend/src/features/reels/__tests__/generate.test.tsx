@@ -5,8 +5,6 @@ import { validate } from '../../../cms/validate';
 import { availableSources, clip, draftsFromBooks, reelFromBook } from '../../../services/reels/generate';
 import { GenerateFromBook } from '../GenerateFromBook';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn(), collection: jest.fn(), query: jest.fn() }));
 const mockSearch = jest.fn(() => [{ id: 'T1326', title: 'Operating System Concepts', topics: ['operating-systems'] }]);
 jest.mock('../../../hooks/useCatalog', () => ({ useCatalog: () => ({ catalog: { search: mockSearch } }) }));
 const mockGetDoc = jest.fn();

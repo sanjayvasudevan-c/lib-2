@@ -17,7 +17,6 @@ import { PacksScreen } from './PacksScreen';
 import { TechWeeklyEditor } from './TechWeeklyEditor';
 // --- V8 begin ---
 import { V8_SCREENS, V8_TITLES, V8Links } from './v8';
-import { AdminServerNote, adminServerAvailable } from './adminServer';
 // --- V8 end ---
 
 type Counts = { draft: number; published: number; needs_review: number };
@@ -108,7 +107,7 @@ const HomeScreen: React.FC = () => {
           <Text className="text-xs font-bold text-slate-700 mb-1">Student data</Text>
           <Text testID="pack-line" className="text-xs text-slate-500 mb-1">{versions ? `Published: ${versions}` : 'Versions unavailable.'}</Text>
           {status?.dirty?.length ? <Text className="text-xs text-amber-700 mb-1">{`Waiting to publish: ${status.dirty.join(', ')}`}</Text> : null}
-          {isAdmin && adminServerAvailable() ? (
+          {isAdmin ? (
             <Pressable testID="publish-pending" onPress={() => void run(async () => `Published ${(await cmsApi.publishPending()).published.length} pack(s).`)} className="mt-1 py-2.5 rounded-full bg-emerald-600 items-center">
               <Text className="text-sm font-bold text-white">Publish all pending</Text>
             </Pressable>
@@ -116,8 +115,7 @@ const HomeScreen: React.FC = () => {
         </View>
       ) : null}
 
-      {isAdmin && !adminServerAvailable() ? <View className="mt-3"><AdminServerNote /></View> : null}
-      {isAdmin && adminServerAvailable() ? (
+      {isAdmin ? (
         <View className="mt-3 bg-white rounded-xl p-3">
           <Text className="text-xs font-bold text-slate-700 mb-1">Sample content</Text>
           {!confirmSamples ? (

@@ -1,8 +1,6 @@
-import { collection, doc, getDocs, limit, orderBy, query, where, writeBatch } from 'firebase/firestore';
-import { db } from '../../config/firebase';
+import { apiGet, apiPost, qs } from '../api.helpers';
 import { Book, Slot } from '../../types';
 import { parseCopyId } from '../../utils/bookId';
-import { confirmPlacement } from './shelfRepository';
 
 export interface AuditDiff {
   present: string[];
@@ -18,8 +16,8 @@ export interface AuditResult {
   failed: { id: string; reason: string }[];
 }
 
-const SLOT_LIMIT = 50;
-const BATCH = 400;
+const PRESENT_MAX = 400;
+const MOVE_MAX = 100;
 
 /** Compares what the records say is in a slot with what was scanned on the shelf. Present and missing follow the record order, extras the scan order. */
 export function diffAudit(expected: { id: string; title: string }[], scanned: string[]): AuditDiff {
@@ -45,38 +43,24 @@ export function diffAudit(expected: { id: string; title: string }[], scanned: st
   return out;
 }
 
-/** One limited read: the copies the records place in this slot (a slot holds at most 35). */
-export async function loadSlotCopies(slot: Slot): Promise<Book[]> {
-  const snap = await getDocs(
-    query(
-      collection(db, 'books'),
-      where('loc.shelfId', '==', slot.shelfId),
-      where('loc.bay', '==', slot.bay),
-      where('loc.row', '==', slot.row),
-      orderBy('accNo'),
-      limit(SLOT_LIMIT)
-    )
-  );
-  return snap.docs.map((d) => ({ ...(d.data() as Book), id: d.id }));
+/** The copies the records place in this slot (a slot holds at most 35). */
+export function loadSlotCopies(slot: Slot): Promise<Book[]> {
+  return apiGet<Book[]>(`/v1/shelf/slot-books${qs({ shelfId: slot.shelfId, bay: slot.bay, row: slot.row })}`);
 }
 
 /** Saves an audit: present copies get `lastSeenAt`; extras the librarian chose are moved here (source 'audit'). */
-export async function commitAudit(slot: Slot, diff: AuditDiff, opts: { moveExtras: string[]; now?: string }): Promise<AuditResult> {
-  const now = opts.now ?? new Date().toISOString();
-  for (let i = 0; i < diff.present.length; i += BATCH) {
-    const batch = writeBatch(db);
-    diff.present.slice(i, i + BATCH).forEach((id) => batch.update(doc(db, 'books', id), { lastSeenAt: now }));
-    await batch.commit();
+export async function commitAudit(slot: Slot, diff: AuditDiff, opts: { moveExtras: string[] }): Promise<AuditResult> {
+  const extras = opts.moveExtras.filter((x) => diff.extra.includes(x));
+  const total: AuditResult = { seen: 0, moved: [], failed: [] };
+  for (let i = 0; i < Math.max(diff.present.length / PRESENT_MAX, extras.length / MOVE_MAX, 1); i++) {
+    const r = await apiPost<AuditResult>('/v1/shelf/audit/commit', {
+      slot,
+      presentIds: diff.present.slice(i * PRESENT_MAX, (i + 1) * PRESENT_MAX),
+      moveExtras: extras.slice(i * MOVE_MAX, (i + 1) * MOVE_MAX)
+    }, 60000);
+    total.seen += r.seen;
+    total.moved.push(...r.moved);
+    total.failed.push(...r.failed);
   }
-  const moved: string[] = [];
-  const failed: { id: string; reason: string }[] = [];
-  for (const id of opts.moveExtras.filter((x) => diff.extra.includes(x))) {
-    try {
-      await confirmPlacement({ copyId: id, slot, reason: 'audit', now });
-      moved.push(id);
-    } catch (e) {
-      failed.push({ id, reason: (e as Error).message });
-    }
-  }
-  return { seen: diff.present.length, moved, failed };
+  return total;
 }

@@ -4,9 +4,6 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { SimpleStack } from '../../nav/SimpleStack';
 import { ArticleScreen, ClubScreen, ClubsList, EpisodeScreen, EventsScreen } from '../screens';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn() }));
-
 const mockHub = {
   clubs: [{ id: 'c1', name: 'Tech Circle', tagline: 'Build', description: 'About us', links: [{ label: 'Site', url: 'https://example.org/s' }], order: 1, sample: true }],
   posts: [

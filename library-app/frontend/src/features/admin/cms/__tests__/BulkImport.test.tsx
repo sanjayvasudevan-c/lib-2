@@ -1,8 +1,6 @@
 import { cleanup, fireEvent, waitFor } from '@testing-library/react-native';
 import { ADMIN, renderAt } from './__fixtures__/testkit';
 
-jest.mock('../../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({}));
 const mockApi = { importRows: jest.fn(), registerImport: jest.fn() };
 const mockPick = { pickTextFile: jest.fn() };
 jest.mock('../../../../services/cms/cmsApi', () => ({

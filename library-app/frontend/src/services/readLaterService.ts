@@ -1,9 +1,9 @@
-import { doc, onSnapshot, setDoc } from 'firebase/firestore';
-import { db } from '../config/firebase';
+import { apiGet, apiPut } from './api.helpers';
+import { poll } from './poll';
 import { AuthService } from './authService';
 import { APP_CONFIG } from '../config/env';
 
-const READ_LATER_COL = 'readLater';
+const POLL_MS = 60 * 1000;
 
 type ReadLaterListener = (bookIds: string[]) => void;
 
@@ -12,7 +12,9 @@ const localMap = new Map<string, string[]>();
 let activeUnsub: (() => void) | null = null;
 let subscribedStudentId: string | null = null;
 
-// Keyed by Firebase uid (rules: readLater/{uid} is owner-only). Older lists keyed by roll number are not migrated.
+// Keyed by uid; the server only ever serves the signed-in user's own list.
+let writes = 0; // bumps on every local change so a poll started before it cannot undo it
+
 function getActiveStudentId(overrideId?: string): string {
   return overrideId || AuthService.getCurrentUser()?.uid || 'STU-9921';
 }
@@ -28,37 +30,36 @@ function notify(studentId: string) {
   });
 }
 
-function ensureFirestoreSubscription(studentId: string) {
-  if (APP_CONFIG.DATA_PROVIDER !== 'firestore') return;
+function ensureSync(studentId: string) {
+  if (APP_CONFIG.DATA_PROVIDER !== 'api' || !AuthService.getCurrentUser()) return;
   if (subscribedStudentId === studentId && activeUnsub) return;
-
-  if (activeUnsub) {
-    activeUnsub();
-    activeUnsub = null;
-  }
+  stopSync();
   subscribedStudentId = studentId;
-
-  activeUnsub = onSnapshot(
-    doc(db, READ_LATER_COL, studentId),
-    (snap) => {
-      if (snap.exists()) {
-        const data = snap.data() as { bookIds?: string[] };
-        localMap.set(studentId, Array.isArray(data.bookIds) ? data.bookIds : []);
-      } else {
-        localMap.set(studentId, []);
-      }
+  activeUnsub = poll(
+    async () => {
+      const at = writes;
+      const data = await apiGet<{ bookIds?: string[] }>('/v1/read-later');
+      return { at, ids: Array.isArray(data.bookIds) ? data.bookIds : [] };
+    },
+    ({ at, ids }) => {
+      if (at !== writes) return;
+      localMap.set(studentId, ids);
       notify(studentId);
     },
-    (err) => {
-      console.warn('ReadLater snapshot error:', err);
-    }
+    POLL_MS
   );
+}
+
+function stopSync() {
+  activeUnsub?.();
+  activeUnsub = null;
+  subscribedStudentId = null;
 }
 
 export const ReadLaterService = {
   getBookIds(studentId?: string): string[] {
     const sid = getActiveStudentId(studentId);
-    ensureFirestoreSubscription(sid);
+    ensureSync(sid);
     return [...(localMap.get(sid) || [])];
   },
 
@@ -69,19 +70,21 @@ export const ReadLaterService = {
 
   subscribe(listener: ReadLaterListener, studentId?: string): () => void {
     const sid = getActiveStudentId(studentId);
-    ensureFirestoreSubscription(sid);
+    ensureSync(sid);
     listeners.add(listener);
     listener([...(localMap.get(sid) || [])]);
 
     const unsubAuth = AuthService.subscribe((user) => {
-      const nextSid = user?.studentId || 'STU-9921';
-      ensureFirestoreSubscription(nextSid);
+      const nextSid = user?.uid || 'STU-9921';
+      if (user) ensureSync(nextSid);
+      else stopSync();
       listener([...(localMap.get(nextSid) || [])]);
     });
 
     return () => {
       listeners.delete(listener);
       unsubAuth();
+      if (listeners.size === 0) stopSync();
     };
   },
 
@@ -91,22 +94,15 @@ export const ReadLaterService = {
     const exists = current.includes(bookId);
     const next = exists ? current.filter((id) => id !== bookId) : [bookId, ...current];
 
+    writes++;
     localMap.set(sid, next);
     notify(sid);
 
-    if (APP_CONFIG.DATA_PROVIDER === 'firestore') {
+    if (APP_CONFIG.DATA_PROVIDER === 'api') {
       try {
-        await setDoc(
-          doc(db, READ_LATER_COL, sid),
-          {
-            studentId: sid,
-            bookIds: next,
-            updatedAt: new Date().toISOString()
-          },
-          { merge: true }
-        );
+        await apiPut('/v1/read-later', { bookIds: next });
       } catch (err) {
-        console.warn('Failed to sync Read Later to Firestore:', err);
+        console.warn('Failed to sync Read Later:', err);
       }
     }
 

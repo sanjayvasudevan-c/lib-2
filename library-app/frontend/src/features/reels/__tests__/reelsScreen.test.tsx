@@ -6,8 +6,6 @@ import { emptyActivity, ReelActivity } from '../../../services/reels/activity';
 import { dateKey } from '../../../services/reels/quiet';
 import type { ReelCardData } from '../../../services/reels/types';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: { currentUser: { uid: 'u1' } } }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn(), setDoc: jest.fn() }));
 jest.mock('expo-audio', () => ({ setAudioModeAsync: jest.fn(), createAudioPlayer: jest.fn() }), { virtual: true });
 
 const mockCatalog = {

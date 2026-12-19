@@ -1,8 +1,5 @@
-import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
-import { db } from '../config/firebase';
-import { apiFetch } from './apiClient';
-import { isFree } from '../config/edition';
-import { RequestError, createRequestFree, listMyRequestsFree, voteRequestFree } from './requestsFree';
+import { ApiError } from './apiClient';
+import { apiGet, apiPost, seg } from './api.helpers';
 
 export type RequestStatus = 'open' | 'ordered' | 'arrived' | 'declined';
 export interface BookRequest {
@@ -31,27 +28,27 @@ function decode(id: string, v: Record<string, any>): BookRequest {
   };
 }
 
-/** Top 30 open requests by votes (uses the bookRequests (status, voteCount desc) index). */
+/** An API refusal; `code` is the server's error code. */
+export { ApiError as RequestError };
+
+/** Top 30 open requests by votes. */
 export async function listTopRequests(): Promise<BookRequest[]> {
-  const snap = await getDocs(query(collection(db, 'bookRequests'), where('status', '==', 'open'), orderBy('voteCount', 'desc'), limit(PAGE)));
-  return snap.docs.map((d) => decode(d.id, d.data() as Record<string, any>));
+  const r = await apiGet<{ requests: Record<string, any>[] }>('/v1/requests');
+  return r.requests
+    .map((d) => decode(String(d.id), d))
+    .filter((d) => d.status === 'open')
+    .sort((a, b) => b.voteCount - a.voteCount)
+    .slice(0, PAGE);
 }
 
-/** The student's own requests, any status, newest first. Served by the API: no student-readable doc names the requester. */
+/** The student's own requests, any status, newest first. No student-readable record names the requester. */
 export async function listMyRequests(): Promise<BookRequest[]> {
-  if (isFree()) return (await listMyRequestsFree()).map((d) => decode(String(d.id), d));
-  const r = await apiFetch<{ requests: Record<string, any>[] }>('/v1/requests/mine');
+  const r = await apiGet<{ requests: Record<string, any>[] }>('/v1/requests/mine');
   return (r.requests ?? []).map((d) => decode(String(d.id), d));
 }
 
-const post = <T>(path: string, body?: unknown) =>
-  apiFetch<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
-
-export const createRequest = (r: NewRequest) =>
-  isFree() ? createRequestFree(r) : post<{ id: string; duplicate: boolean; voteCount: number }>('/v1/requests', r);
-export const voteRequest = (id: string) =>
-  isFree() ? voteRequestFree(id) : post<{ id: string; voteCount: number }>(`/v1/requests/${encodeURIComponent(id)}/vote`);
-export { RequestError };
+export const createRequest = (r: NewRequest) => apiPost<{ id: string; duplicate: boolean; voteCount: number }>('/v1/requests', r);
+export const voteRequest = (id: string) => apiPost<{ id: string; voteCount: number }>(`/v1/requests/${seg(id)}/vote`);
 
 export function requestError(e: unknown): string {
   const code = (e as { code?: string })?.code;

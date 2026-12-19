@@ -32,7 +32,7 @@ interface AdminShellProps {
   onSignOut?: () => void;
 }
 
-const SHELF_MEMORY_ON = APP_CONFIG.DATA_PROVIDER === 'firestore';
+const SHELF_MEMORY_ON = APP_CONFIG.DATA_PROVIDER === 'api';
 
 export const AdminShell: React.FC<AdminShellProps> = ({ onSignOut }) => {
   const insets = useSafeAreaInsets();

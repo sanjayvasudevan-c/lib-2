@@ -49,7 +49,7 @@ export function resetHubForTests(): void {
 }
 
 async function defaultLoadPack(name: string): Promise<string> {
-  if (APP_CONFIG.DATA_PROVIDER !== 'firestore') throw new Error('packs are only read with the firestore provider');
+  if (APP_CONFIG.DATA_PROVIDER !== 'api') throw new Error('packs are only read with the api provider');
   return (await syncPack(name, { manifest: firestoreManifestSource, store: defaultPackStore(), fetchText: fetchPackText })).text;
 }
 

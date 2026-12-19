@@ -4,7 +4,7 @@ import { copyIdFromAccNo } from '../utils/bookId';
 import { searchItems } from './catalogSearch';
 import { firestoreManifestSource } from './packs/manifest';
 import { syncPack } from './packs/packCache';
-import { fetchFirestorePackText, isFsPackUrl } from './packs/firestorePackSource';
+import { fetchApiPackText, isApiPackUrl } from './packs/apiPackSource';
 import { defaultPackStore, PackStore } from './packs/packStore';
 
 export interface CatalogTitle {
@@ -138,7 +138,7 @@ export function catalogToBooks(c: CatalogIndex): Book[] {
 }
 
 export async function fetchPackText(url: string): Promise<string> {
-  if (isFsPackUrl(url)) return fetchFirestorePackText(url); // free edition: pack bytes in Firestore docs
+  if (isApiPackUrl(url)) return fetchApiPackText(url);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.text();
@@ -154,7 +154,7 @@ export async function loadCatalog(
   if (loaded && !deps.fresh) return loaded;
   if (inflight && !deps.fresh) return inflight;
   inflight = (async () => {
-    if (APP_CONFIG.DATA_PROVIDER !== 'firestore') {
+    if (APP_CONFIG.DATA_PROVIDER !== 'api') {
       const demo = require('../../assets/data/books.json') as Book[];
       return (loaded = catalogFromBooks(demo));
     }

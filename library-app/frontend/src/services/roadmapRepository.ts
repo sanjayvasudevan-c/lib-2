@@ -1,12 +1,5 @@
-import { doc, getDoc, runTransaction, setDoc } from 'firebase/firestore';
-import { auth, db } from '../config/firebase';
 import { APP_CONFIG } from '../config/env';
-import { apiFetch } from './apiClient';
-import { isFree } from '../config/edition';
-import { loadCatalog } from './catalogRepository';
-import { getTopicRows } from './contentRepository';
-import { getAvailability } from './availabilityRepository';
-import { corpusFromCatalog, suggestStage } from '../utils/stageSuggest';
+import { apiGet, apiPost, apiPut } from './api.helpers';
 import { fetchPackText } from './catalogRepository';
 import { firestoreManifestSource } from './packs/manifest';
 import { syncPack } from './packs/packCache';
@@ -110,7 +103,7 @@ let cached: Promise<Roadmap[]> | null = null;
 export function resetRoadmapsForTests(): void { cached = null; }
 
 async function defaultLoadPack(): Promise<string> {
-  if (APP_CONFIG.DATA_PROVIDER !== 'firestore') throw new Error('packs are only read with the firestore provider');
+  if (APP_CONFIG.DATA_PROVIDER !== 'api') throw new Error('packs are only read with the api provider');
   return (await syncPack('roadmaps', { manifest: firestoreManifestSource, store: defaultPackStore(), fetchText: fetchPackText })).text;
 }
 
@@ -152,19 +145,13 @@ export const COVERAGE_TEXT: Record<Coverage, string> = {
   none: 'Not in the library'
 };
 
-function requireUid(): string {
-  const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Please sign in again.');
-  return uid;
-}
-const progressRef = (uid: string) => doc(db, 'users', uid, 'private', 'roadmapProgress');
+const PROGRESS = '/v1/users/me/private/roadmapProgress';
 
 const STATUSES: StageStatus[] = ['todo', 'doing', 'done'];
 
-/** One doc read: the student's progress and custom stages for a roadmap (empty when none). */
+/** One request: the student's progress and custom stages for a roadmap (empty when none). */
 export async function getProgress(roadmapId: string): Promise<RoadmapProgress> {
-  const snap = await getDoc(progressRef(requireUid()));
-  const mine = snap.exists() ? (snap.data() as any)?.roadmaps?.[roadmapId] : undefined;
+  const mine = (await apiGet<any>(PROGRESS))?.roadmaps?.[roadmapId];
   const status: Record<string, StageStatus> = {};
   for (const [k, v] of Object.entries((mine?.progress ?? {}) as Record<string, unknown>)) if (STATUSES.includes(v as StageStatus)) status[k] = v as StageStatus;
   const custom: CustomStage[] = Array.isArray(mine?.custom)
@@ -176,85 +163,16 @@ export async function getProgress(roadmapId: string): Promise<RoadmapProgress> {
   return { status, custom };
 }
 
-/** Merge-writes one stage status (users/{uid}/private is owner-writable); never touches the server-written custom stages. */
+/** Merge-writes one stage status; never touches the server-written custom stages. */
 export async function setStageStatus(roadmapId: string, stageId: string, status: StageStatus, now: Date = new Date()): Promise<void> {
-  await setDoc(progressRef(requireUid()), { roadmaps: { [roadmapId]: { progress: { [stageId]: status }, lastActiveAt: now.toISOString() } } }, { merge: true });
+  await apiPut(`${PROGRESS}?merge=true`, { roadmaps: { [roadmapId]: { progress: { [stageId]: status }, lastActiveAt: now.toISOString() } } });
 }
-
-const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const MAX_CUSTOM_PER_ROADMAP = 5;
-const BAD_TEXT = /[<>\u0000-\u001f\u007f]/;
 
-class CustomStageFailure extends Error {
-  constructor(public code: string) {
-    super(code);
-  }
-}
-
-/**
- * Free edition: the device suggests books for the student's own stage (same BM25 + topic rules as the server, utils/stageSuggest.ts,
- * over the catalog titles and topics packs) and writes it to users/{uid}/private/roadmapProgress itself.
- */
-async function addCustomStageOnDevice(roadmapId: string, titleIn: string, afterStageId: string | null, now: Date = new Date()): Promise<CustomStageResult> {
-  const uid = requireUid();
-  const title = typeof titleIn === 'string' ? titleIn.replace(/\s+/g, ' ').trim() : '';
-  if (title.length < 2 || title.length > 60 || BAD_TEXT.test(title) || !/[A-Za-z0-9]/.test(title)) throw new CustomStageFailure('title_invalid');
-  const rm = (await loadRoadmaps()).find((r) => r.id === roadmapId);
-  if (!rm) throw new CustomStageFailure('roadmap_not_found');
-  if (afterStageId !== null && !rm.stages.some((s) => s.id === afterStageId)) throw new CustomStageFailure('after_stage_invalid');
-  const [catalog, topicRows] = await Promise.all([loadCatalog(), getTopicRows()]);
-  const corpus = corpusFromCatalog(
-    catalog.titles.map((t) => ({ id: t.id, title: t.title, year: t.year, copies: t.copies, topics: t.topics })),
-    topicRows as any[]
-  );
-  const topics = corpus.resolveTopics(title);
-  const res = suggestStage({ title, description: '' }, corpus, now.getFullYear(), topics);
-  const resources: FreeResource[] = [];
-  for (const slug of topics) {
-    for (const r of links((corpus.topicRows.get(slug) as any)?.freeResources)) if (!resources.some((x) => x.url === r.url && x.label === r.label)) resources.push(r);
-  }
-  const stage: CustomStage = {
-    id: `c-${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`,
-    title,
-    afterStageId,
-    topics,
-    suggestedTitleIds: res.suggested,
-    coverage: res.coverage,
-    freeResources: resources.slice(0, 5)
-  };
-  const ref = progressRef(uid);
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(ref);
-    const have: unknown[] = (snap.exists() ? (snap.data() as any)?.roadmaps?.[roadmapId]?.custom : null) ?? [];
-    if (have.length >= MAX_CUSTOM_PER_ROADMAP) throw new CustomStageFailure('custom_stage_limit');
-    tx.set(ref, { roadmaps: { [roadmapId]: { custom: [...have, { ...stage, createdAt: now.toISOString() }], lastActiveAt: now.toISOString() } } }, { merge: true });
-  });
-  const books: BookLine[] = [];
-  for (const id of res.suggested) {
-    const t = catalog.getTitle(id);
-    if (!t) continue;
-    let available = 0;
-    let backOn: string | null | undefined;
-    try {
-      const a = await getAvailability(catalog.availDeptOf(t));
-      available = a.counts[id] ?? 0;
-      backOn = a.backOn[id];
-    } catch {
-      // without live availability the line shows the catalog count only
-    }
-    books.push({ id, title: t.title, authors: t.authors, year: t.year, copies: t.copies, available, backOn });
-  }
-  return {
-    stage,
-    books,
-    request: res.coverage === 'none' || res.coverage === 'dated' ? { title, topic: topics[0] ?? null, roadmapStageRef: `${roadmapId}/${stage.id}` } : null
-  };
-}
-
+/** The server suggests books for the student's own stage and stores it. */
 export function addCustomStage(roadmapId: string, title: string, afterStageId: string | null): Promise<CustomStageResult> {
-  if (isFree()) return addCustomStageOnDevice(roadmapId, title, afterStageId);
-  return apiFetch<CustomStageResult>('/v1/roadmaps/custom-stage', json({ roadmapId, title, afterStageId }));
+  return apiPost<CustomStageResult>('/v1/roadmaps/custom-stage', { roadmapId, title, afterStageId });
 }
 
 /** Human text for the API error codes of the custom-stage route. */

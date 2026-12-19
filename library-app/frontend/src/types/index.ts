@@ -72,7 +72,7 @@ export interface BookInput {
   description?: string;
   /** Bay the shelf-memory allocator (or the librarian) chose; optional for legacy callers. */
   bay?: number;
-  /** When present the copy is created and placed in ONE transaction (Firestore only). */
+  /** When present the copy is created and placed in ONE transaction (API only). */
   placement?: { slot: Slot; suggestion?: Suggestion | null; note?: string };
 }
 
@@ -85,7 +85,7 @@ export interface ActiveRequest {
   category: string;
   shelfId: string;
   studentId: string;
-  /** Firebase uid of the requesting student; rules key student access on this. Absent on legacy docs. */
+  /** Account uid of the requesting student; the server keys student access on this. Absent on legacy docs. */
   studentUid?: string;
   studentName: string;
   requestDate: string;
@@ -103,7 +103,7 @@ export interface StudentLoan {
   category: string;
   shelfId: string;
   studentId: string;
-  /** Firebase uid of the borrower; rules key student access on this. Absent on legacy docs. */
+  /** Account uid of the borrower; the server keys student access on this. Absent on legacy docs. */
   studentUid?: string;
   studentName: string;
   issueDate: string;
@@ -116,9 +116,7 @@ export interface StudentLoan {
   dueAt?: string;
   /** Renewals used so far (the server allows one). */
   renewals?: number;
-  /** Due day as a Firestore timestamp (end of the due day, UTC). Free-edition renew rule; absent on older loans. */
-  dueAtTs?: unknown;
-  /** Last write time (server timestamp); drives the incremental myLoans sync. Absent on older loans. */
+  /** Last write time (ISO, set by the server). Absent on older loans. */
   updatedAt?: unknown;
 }
 
@@ -170,7 +168,7 @@ export type LendingRequest = ActiveRequest;
 export type BillReceipt = StudentLoan;
 
 // ----------------------------------------------------------------------------
-// Authentication & User Session Models (Firestore users/{uid} 1:1 Mirror)
+// Authentication & User Session Models (mirrors the API user)
 // ----------------------------------------------------------------------------
 export type UserRole = 'student' | 'admin' | 'editor' | 'club_owner';
 
@@ -181,7 +179,7 @@ export interface UserProfile {
   studentId: string; // Student roll/campus ID or Staff ID (e.g. STU-9921)
   department: string;
   role: UserRole;
-  /** Club a club_owner may edit; from the `clubId` claim, never stored. */
+  /** Club a club_owner may edit; from `/v1/auth/me`, never stored. */
   clubId?: string;
   createdAt: string;
 }
@@ -196,7 +194,7 @@ export interface RegisterInput {
 }
 
 // ----------------------------------------------------------------------------
-// Modular Repository Contracts (Local Mock Adapter <-> Firestore Adapter)
+// Modular Repository Contracts (Local Mock Adapter <-> API Adapter)
 // ----------------------------------------------------------------------------
 export interface IAuthRepository {
   getCurrentUser(): UserProfile | null;
@@ -210,7 +208,7 @@ export interface IAuthRepository {
 export interface BookPageQuery {
   shelfId?: string;
   department?: string;
-  /** At most 30 are used (Firestore `in` limit). */
+  /** At most 30 are used (server limit). */
   titleIds?: string[];
   accFrom?: number;
   accTo?: number;

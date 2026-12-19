@@ -6,8 +6,6 @@ import { ExploreStack } from '../ExploreStack';
 import { LANE_ROUTES, LANE_ROWS } from '../lanes';
 import { ALL_FEATURES } from '../../console/registry';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn() }));
 jest.mock('../../../hooks/useCatalog', () => ({ useCatalog: () => ({ catalog: null, loading: false, error: null }) }));
 
 // jest cannot run import(): the lazy wrapper is swapped for the same screen rendered directly (same limitation as lazyBoundaries).

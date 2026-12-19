@@ -1,5 +1,3 @@
-jest.mock('../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn() }));
 import { listenLabel, loadHub, parseHub, postsOf, resetHubForTests, sortEvents } from '../hubRepository';
 
 const pack = (rows: unknown[]) => JSON.stringify({ schema: 1, kind: 'hub', rows });

@@ -1,5 +1,4 @@
-import { isFree } from '../../../config/edition';
-import { ALL_FEATURES, applyEdition } from '../registry';
+import { ALL_FEATURES } from '../registry';
 import { PARKED_ROWS } from '../registry/parked';
 
 describe('console registry', () => {
@@ -30,19 +29,11 @@ describe('console registry', () => {
   it('has at least 8 built or partial rows with a target', () => {
     expect(ALL_FEATURES.filter((r) => r.status !== 'not built' && r.target).length).toBeGreaterThanOrEqual(8);
   });
-  it('parked rows: full shows them as built, free shows status parked with no screen', () => {
+  it('parked rows are listed as built, without a screen', () => {
     for (const p of PARKED_ROWS) {
       const row = ALL_FEATURES.find((r) => r.id === p.id)!;
-      expect(row.status).toBe(isFree() ? 'parked' : 'built');
+      expect(row.status).toBe('built');
       expect(row.target).toBeUndefined();
-      if (isFree()) expect(row.howToTry).toMatch(/FUTURE\.md/);
     }
-  });
-  it('applyEdition leaves every non-parked row alone in both editions', () => {
-    const plain = ALL_FEATURES.filter((r) => !r.parkedInFree);
-    expect(applyEdition(plain, true)).toEqual(plain);
-    expect(applyEdition(plain, false)).toEqual(plain);
-    expect(applyEdition(PARKED_ROWS, false)).toEqual(PARKED_ROWS);
-    expect(applyEdition(PARKED_ROWS, true).every((r) => r.status === 'parked')).toBe(true);
   });
 });

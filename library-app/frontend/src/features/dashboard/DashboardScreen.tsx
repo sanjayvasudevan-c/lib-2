@@ -12,7 +12,6 @@ import {
   UserStats,
   xpForNextLevel
 } from '../../services/statsRepository';
-import { isFull } from '../../config/edition';
 
 export const DashboardScreen: React.FC = () => {
   const [stats, setStats] = useState<UserStats | null>(null);
@@ -24,15 +23,11 @@ export const DashboardScreen: React.FC = () => {
   const load = useCallback(async () => {
     setState('loading');
     try {
-      if (isFull()) {
-        const [s, b, o, p] = await Promise.all([getMyStats(), getLeaderboard(), getLeaderboardOptIn(), getNotificationPrefs()]);
-        setStats(s);
-        setBoard(b);
-        setOptIn(o);
-        setPrefs(p);
-      } else {
-        setStats(await getMyStats()); // free edition: computed on the device; leaderboard and prefs are parked
-      }
+      const [s, b, o, p] = await Promise.all([getMyStats(), getLeaderboard(), getLeaderboardOptIn(), getNotificationPrefs()]);
+      setStats(s);
+      setBoard(b);
+      setOptIn(o);
+      setPrefs(p);
       setState('ready');
     } catch {
       setState('error');
@@ -107,8 +102,6 @@ export const DashboardScreen: React.FC = () => {
         </Text>
       )}
 
-      {isFull() ? (
-        <>
       <View className="flex-row items-center justify-between mt-6">
         <Text className="text-sm font-bold text-slate-900">Show me on the leaderboard</Text>
         <Switch testID="optin" value={optIn} onValueChange={toggle} />
@@ -127,8 +120,6 @@ export const DashboardScreen: React.FC = () => {
       {board.length === 0 ? <Text className="text-sm text-slate-500">Nobody on the board yet.</Text> : board.map((e, i) => (
         <Text key={`${i}-${e.name}`} className="text-sm text-slate-700 mt-1">{i + 1}. {e.name} {e.dept ? `(${e.dept})` : ''} · {e.count} book(s)</Text>
       ))}
-        </>
-      ) : null}
     </ScrollView>
   );
 };

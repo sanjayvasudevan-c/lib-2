@@ -1,6 +1,7 @@
 import { apiFetch } from '../../services/apiClient';
 
-export const SAMPLE_STEPS = ['accounts', 'catalog', 'placement', 'summaries', 'topics', 'content', 'packs', 'loans'] as const;
+/** Steps the API can load; the register, accounts and summaries come from `backend/scripts/seed_local.py`. */
+export const SAMPLE_STEPS = ['content', 'packs', 'loans'] as const;
 export type JobName = 'morning' | 'nightly' | 'publish-due';
 
 export interface Probe {
@@ -9,14 +10,11 @@ export interface Probe {
 }
 export interface DevHealth {
   appEnv: string;
-  project: string;
-  firestore: Probe;
-  auth: Probe;
+  database: Probe;
   packs: Probe;
-  rules: { version: string | null; sha256: string; source: string };
 }
 
-const LONG = 600000; // the catalog step reads a 22,840-copy register
+const LONG = 600000; // publishing all packs can take minutes
 
 export const consoleApi = {
   devHealth: () => apiFetch<DevHealth>('/v1/dev/health'),

@@ -3,9 +3,6 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { NotificationsScreen, timeAgo } from '../NotificationsScreen';
 import { unreadCount } from '../../../services/notificationRepository';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({}));
-
 const mk = (id: string, readAt: string | null) => ({
   id, type: 'due_soon', title: `Title ${id}`, body: 'body', loanId: 'L1', createdAt: '2026-12-12T04:00:00.000Z', readAt
 });

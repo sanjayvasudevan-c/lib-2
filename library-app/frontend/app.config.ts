@@ -8,24 +8,11 @@ export function parseAppEnv(raw: string | undefined): 'development' | 'preview' 
   return 'production';
 }
 
-export function parseEdition(raw: string | undefined): 'free' | 'full' {
-  return raw === 'full' ? 'full' : 'free';
-}
-
 /** Build-time guard: a production build must never ship with dev quick-login on. */
 export function assertSafeBuild(env: NodeJS.ProcessEnv): void {
   if (env.EXPO_PUBLIC_TEST_CONSOLE === 'true' && parseAppEnv(env.EXPO_PUBLIC_APP_ENV) === 'production') {
     throw new Error(
       'Refusing to build: the test console (EXPO_PUBLIC_TEST_CONSOLE=true) is enabled while EXPO_PUBLIC_APP_ENV is production or unset.'
-    );
-  }
-  if (
-    parseEdition(env.EXPO_PUBLIC_EDITION) === 'full' &&
-    parseAppEnv(env.EXPO_PUBLIC_APP_ENV) === 'production' &&
-    env.ALLOW_FULL_EDITION !== 'true'
-  ) {
-    throw new Error(
-      'Refusing to build: EXPO_PUBLIC_EDITION=full in a production build needs ALLOW_FULL_EDITION=true (the full edition needs a billing account).'
     );
   }
   if (env.EXPO_PUBLIC_ALLOW_DEV_QUICK_LOGIN !== 'true') return;

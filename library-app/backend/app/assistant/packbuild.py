@@ -1,8 +1,6 @@
-"""The `assistant` pack (free edition): the intent classifier's trained weights, published for the device to run itself.
-
-The admin tool trains the baseline (pure Python, deterministic) over the same packs students read and publishes sparse int8
-weights plus the intent list and a hash of the seed utterances. The device cannot train cheaply, so it only runs inference
-(`frontend/src/features/assistant/local`). Rows are base64 of little-endian uint16 bucket ids and int8 weights (16 per bucket).
+"""The `assistant` pack: the intent classifier's trained weights (plus the intent list and a hash of the seed utterances), published
+like any other pack. The app asks the API and does not run the model itself.
+Rows are base64 of little-endian uint16 bucket ids and int8 weights (16 per bucket).
 """
 from __future__ import annotations
 

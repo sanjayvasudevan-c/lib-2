@@ -1,5 +1,4 @@
-jest.mock('../../../config/env', () => ({ APP_CONFIG: { BACKEND_URL: 'http://127.0.0.1:8000', ADMIN_LOCAL: true } }));
-jest.mock('../../../config/firebase', () => ({ auth: { currentUser: null } }));
+jest.mock('../../../config/api', () => ({ API_URL: 'http://api.test' }));
 
 import { cmsApi } from '../cmsApi';
 import { ApiError } from '../../apiClient';
@@ -15,7 +14,7 @@ beforeEach(() => {
 });
 
 describe('cmsApi', () => {
-  it('uses POST (never PUT/DELETE: prod CORS allows only GET and POST) with the right urls and bodies', async () => {
+  it('uses POST (never PUT/DELETE) with the right urls and bodies', async () => {
     await cmsApi.publish('article', 'a 1', { defer: true });
     await cmsApi.unpublish('reel', 'r1');
     await cmsApi.approve('titleContent', ['T1', 'T2']);
@@ -33,14 +32,14 @@ describe('cmsApi', () => {
     await cmsApi.validateRemote('club', { slug: 'a' }, true);
     const calls = (global.fetch as jest.Mock).mock.calls.map((_c, i) => call(i));
     expect(calls.every((c) => c.method === 'POST')).toBe(true);
-    expect(calls[0]).toMatchObject({ url: 'http://127.0.0.1:8000/v1/admin/content/article/a%201/publish?defer=true' });
-    expect(calls[1].url).toBe('http://127.0.0.1:8000/v1/admin/content/reel/r1/unpublish');
+    expect(calls[0]).toMatchObject({ url: 'http://api.test/v1/admin/content/article/a%201/publish?defer=true' });
+    expect(calls[1].url).toBe('http://api.test/v1/admin/content/reel/r1/unpublish');
     expect(calls[2].body).toEqual({ ids: ['T1', 'T2'] });
-    expect(calls[3]).toMatchObject({ url: 'http://127.0.0.1:8000/v1/admin/import/topic', body: { rows: [{ slug: 'x' }], mode: 'draft', format: 'csv' } });
+    expect(calls[3]).toMatchObject({ url: 'http://api.test/v1/admin/import/topic', body: { rows: [{ slug: 'x' }], mode: 'draft', format: 'csv' } });
     expect(calls[4].body).toEqual({ titles: [{ a: 1 }], copies: [{ b: 2 }], apply: true, allowMissing: true });
     expect(calls[5].body).toEqual({ toVersion: 3 });
     expect(calls[6].body).toEqual({});
-    expect(calls[10]).toMatchObject({ url: 'http://127.0.0.1:8000/v1/admin/titles/T1/topics', body: { add: ['x'], remove: ['y'] } });
+    expect(calls[10]).toMatchObject({ url: 'http://api.test/v1/admin/titles/T1/topics', body: { add: ['x'], remove: ['y'] } });
     expect(calls[11].body).toEqual({ email: 'a@b.c', role: 'club_owner', clubId: 'c1' });
     expect(calls[14].body).toEqual({ value: { slug: 'a' }, publishing: true });
   });

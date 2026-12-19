@@ -11,8 +11,6 @@ jest.mock('../../../../services/shelf/shelfAudit', () => {
   const real = jest.requireActual('../../../../services/shelf/shelfAudit');
   return { ...real, loadSlotCopies: (...a: unknown[]) => (mockAudit.loadSlotCopies as any)(...a), commitAudit: (...a: unknown[]) => (mockAudit.commitAudit as any)(...a) };
 });
-jest.mock('../../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({}));
 jest.mock('../../../../services/shelf/shelfRepository', () => ({
   confirmPlacement: jest.fn(),
   loadSetupSummary: jest.fn(async () => ({ shelves: [{ id: 'SH-CS-1', label: 'North Shelf 1', bays: 17, rows: 7, slotCapacity: 35, placed: 0, capacity: 1, fillPct: 0 }], suggestions: [], lastRun: null }))

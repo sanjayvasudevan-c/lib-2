@@ -1,22 +1,18 @@
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { auth, db } from '../../config/firebase';
+import { apiGet, apiPut } from '../api.helpers';
 import { emptyActivity, ReelActivity, rollWeek } from './activity';
 
-function ref() {
-  const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Please sign in again.');
-  return doc(db, 'users', uid, 'private', 'activity');
-}
+const ACTIVITY = '/v1/users/me/private/activity';
+const PREFS = '/v1/users/me/private/prefs';
 
-/** One Firestore read. A missing doc is an empty activity. */
+/** A missing doc is an empty activity. */
 export async function readActivity(now: Date = new Date()): Promise<ReelActivity> {
-  const snap = await getDoc(ref());
-  return snap.exists() ? rollWeek(snap.data() as ReelActivity, now) : emptyActivity(now);
+  const d = await apiGet<Partial<ReelActivity>>(ACTIVITY);
+  return Object.keys(d).length ? rollWeek(d as ReelActivity, now) : emptyActivity(now);
 }
 
-/** Whole-document write (the student owns the doc; rules: users/{uid}/private/{d}). */
+/** Whole-document write. */
 export async function writeActivity(a: ReelActivity): Promise<void> {
-  await setDoc(ref(), a);
+  await apiPut(ACTIVITY, a);
 }
 
 /** Reads, applies a pure change and writes back. One read and one write per action. */
@@ -26,15 +22,9 @@ export async function updateActivity(change: (a: ReelActivity) => ReelActivity, 
   return next;
 }
 
-const prefsRef = () => {
-  const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Please sign in again.');
-  return doc(db, 'users', uid, 'private', 'prefs');
-};
 export async function readSoundOn(): Promise<boolean> {
-  const snap = await getDoc(prefsRef());
-  return snap.exists() && (snap.data() as { soundOn?: boolean }).soundOn === true;
+  return (await apiGet<{ soundOn?: boolean }>(PREFS)).soundOn === true;
 }
 export async function writeSoundOn(on: boolean): Promise<void> {
-  await setDoc(prefsRef(), { soundOn: on }, { merge: true });
+  await apiPut(`${PREFS}?merge=true`, { soundOn: on });
 }

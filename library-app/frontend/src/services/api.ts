@@ -4,9 +4,8 @@ import { mockTitleId } from './catalogRepository';
 import { APP_CONFIG } from '../config/env';
 import { generateNextBookId } from '../utils/bookId';
 import { FirestoreBookRepository } from './firestoreAdapter';
-import { apiFetch } from './apiClient';
 
-// Local Mock Data imports for Phase 1/offline execution
+// Local mock data (tests and offline demos)
 import mockLayout from '../../assets/data/layout.json';
 import mockCategories from '../../assets/data/categories.json';
 import mockBooks from '../../assets/data/books.json';
@@ -27,10 +26,7 @@ const notifyBooksChanged = () => {
   });
 };
 
-/**
- * Local Mock implementation of IBookRepository.
- * Mirrors Cloud Firestore `books` collection reads, writes, and `onSnapshot` subscriptions.
- */
+/** Local mock implementation of IBookRepository (in memory, over the bundled JSON). */
 class LocalBookRepository implements IBookRepository {
   subscribeToBookChanges(listener: () => void): () => void {
     const wrapped: BookListener = () => listener();
@@ -64,39 +60,18 @@ class LocalBookRepository implements IBookRepository {
   }
 
   async getLayout(): Promise<LayoutConfig> {
-    if (APP_CONFIG.USE_MOCK_DATA) {
-      return mockLayout as LayoutConfig;
-    }
-    try {
-      return await apiFetch<LayoutConfig>(`/api/layout`);
-    } catch {
-      return mockLayout as LayoutConfig;
-    }
+    return mockLayout as LayoutConfig;
   }
 
   async getCategories(): Promise<Category[]> {
-    if (APP_CONFIG.USE_MOCK_DATA) {
-      return mockCategories as Category[];
-    }
-    try {
-      return await apiFetch<Category[]>(`/api/categories`);
-    } catch {
-      return mockCategories as Category[];
-    }
+    return mockCategories as Category[];
   }
 
   async getBookById(id: string): Promise<Book | null> {
     const parsed = parseCopyId(id);
     if (!parsed) return null;
     const localMatch = localBooksState.find((b) => b.id.toLowerCase() === parsed.copyId.toLowerCase());
-    if (APP_CONFIG.USE_MOCK_DATA || localMatch) {
-      return localMatch ? { ...localMatch } : null;
-    }
-    try {
-      return await apiFetch<Book>(`/api/books/${encodeURIComponent(parsed.copyId)}`);
-    } catch {
-      return null;
-    }
+    return localMatch ? { ...localMatch } : null;
   }
 
   async addBook(input: BookInput): Promise<Book> {
@@ -117,18 +92,6 @@ class LocalBookRepository implements IBookRepository {
 
     localBooksState.push(newBook);
     notifyBooksChanged();
-
-    if (!APP_CONFIG.USE_MOCK_DATA) {
-      try {
-        await apiFetch(`/api/books`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(input)
-        });
-      } catch (err) {
-        console.warn('Backend sync failed, stored locally:', err);
-      }
-    }
     return newBook;
   }
 
@@ -140,18 +103,6 @@ class LocalBookRepository implements IBookRepository {
       ...input
     };
     notifyBooksChanged();
-
-    if (!APP_CONFIG.USE_MOCK_DATA) {
-      try {
-        await apiFetch(`/api/books/${id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(input)
-        });
-      } catch (err) {
-        console.warn('Backend sync failed:', err);
-      }
-    }
     return localBooksState[idx];
   }
 
@@ -185,38 +136,16 @@ class LocalBookRepository implements IBookRepository {
       history: updatedHistory
     };
     notifyBooksChanged();
-
-    if (!APP_CONFIG.USE_MOCK_DATA) {
-      try {
-        await apiFetch(`/api/books/${id}/status`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status, unavailableUntil, currentOwner, history: updatedHistory })
-        });
-      } catch (err) {
-        console.warn('Backend status sync failed:', err);
-      }
-    }
     return localBooksState[idx];
   }
 
   async deleteBook(id: string): Promise<void> {
     localBooksState = localBooksState.filter((b) => b.id !== id);
     notifyBooksChanged();
-
-    if (!APP_CONFIG.USE_MOCK_DATA) {
-      try {
-        await apiFetch(`/api/books/${id}`, {
-          method: 'DELETE'
-        });
-      } catch (err) {
-        console.warn('Backend delete sync failed:', err);
-      }
-    }
   }
 }
 
 export const LibraryApiService: IBookRepository =
-  APP_CONFIG.DATA_PROVIDER === 'firestore'
+  APP_CONFIG.DATA_PROVIDER === 'api'
     ? new FirestoreBookRepository()
     : new LocalBookRepository();

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { auth } from '../config/firebase';
+import { AuthService } from '../services/authService';
 import type { CatalogTitle } from '../services/catalogRepository';
 import { learned, markSeen, openedBook, ReelActivity, startSession, toggleSaved } from '../services/reels/activity';
 import { readActivity, readSoundOn, writeActivity, writeSoundOn } from '../services/reels/activityRepository';
@@ -79,7 +79,7 @@ export function useReelsSession(deps: ReelsSessionDeps = {}) {
     setState({ status: 'loading' });
     try {
       const now = nowFn();
-      const uid = auth.currentUser?.uid ?? 'anon';
+      const uid = AuthService.getCurrentUser()?.uid ?? 'anon';
       const [cards, limits, act, on] = await Promise.all([
         loadReels(), loadLimits(), readActivity(now), readSoundOn().catch(() => false)
       ]);

@@ -4,9 +4,6 @@ import { LANE } from '../../explore/lanes/v7';
 import { V7_ROWS } from '../../console/registry/v7';
 import { KINDS_V7 } from '../../../services/search/kinds/v7';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn() }));
-
 describe('lane V7 wiring', () => {
   it('the Reels route is a lazy screen, not the placeholder and not a static import', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'explore', 'lanes', 'v7.ts'), 'utf8');

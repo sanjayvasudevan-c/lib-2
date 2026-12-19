@@ -3,7 +3,6 @@ import path from 'path';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
 jest.mock('../../../config/env', () => ({ APP_CONFIG: { BACKEND_URL: 'http://api.test' } }));
 const mockPush = jest.fn();
 jest.mock('../../nav/SimpleStack', () => ({ useStack: () => ({ push: mockPush, pop: jest.fn(), replace: jest.fn(), params: {}, canGoBack: true }) }));

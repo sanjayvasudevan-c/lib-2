@@ -1,39 +1,9 @@
-/** API-backed pack source replacing Firestore bytes documents and Firebase Storage. */
+/** Pack text from the API. A manifest url is a path on the API (`/v1/packs/{name}?v=N`); fetch inflates the gzip body. */
 import { apiFetch } from '../apiClient';
-import { API_URL } from '../../config/api';
-import { getAccessToken } from '../tokenStore';
 
-export interface ApiPackEntry {
-  name: string;
-  version: number;
-  sha256: string;
-  size: number;
-  contentType: string;
-  updatedAt: string;
-}
+export const isApiPackUrl = (url: string): boolean => url.startsWith('/v1/packs/');
 
-export interface ApiPackManifest {
-  schemaVersion: number;
-  updatedAt: string | null;
-  packs: Record<string, ApiPackEntry>;
-  ambient: Record<string, Omit<ApiPackEntry, 'version'>>;
-}
-
-export async function fetchApiManifest(): Promise<ApiPackManifest> {
-  return apiFetch<ApiPackManifest>('/v1/packs/manifest');
-}
-
-export async function fetchApiPackBytes(name: string): Promise<ArrayBuffer> {
-  const token = await getAccessToken();
-  const headers: Record<string, string> = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${API_URL}/v1/packs/${encodeURIComponent(name).replace(/%2F/g, '/')}`, { headers });
-  if (!res.ok) {
-    throw new Error(`pack_fetch_failed:${res.status}`);
-  }
-  return res.arrayBuffer();
-}
-
-export async function fetchApiPackJson<T = unknown>(name: string): Promise<T> {
-  return apiFetch<T>(`/v1/packs/${encodeURIComponent(name).replace(/%2F/g, '/')}`);
+export function fetchApiPackText(url: string): Promise<string> {
+  if (!isApiPackUrl(url)) return Promise.reject(new Error(`bad pack url: ${url}`));
+  return apiFetch<string>(url, { as: 'text', timeoutMs: 60000 });
 }

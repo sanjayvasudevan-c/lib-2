@@ -1,7 +1,6 @@
 import React from 'react';
 import { render, fireEvent, act } from '@testing-library/react-native';
 
-jest.mock('../../config/firebase', () => ({ db: {}, auth: {} }));
 jest.mock('../../config/env', () => ({ APP_CONFIG: { BACKEND_URL: 'http://api.test' } }));
 
 let mockFlag = false;

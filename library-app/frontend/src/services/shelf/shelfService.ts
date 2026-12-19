@@ -1,5 +1,4 @@
-import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, runTransaction, updateDoc, where } from 'firebase/firestore';
-import { db } from '../../config/firebase';
+import { apiGet, apiPatch, apiPost, getOrNull, qs, seg } from '../api.helpers';
 import { Book, Slot } from '../../types';
 import { CatalogIndex, loadCatalog } from '../catalogRepository';
 import { resolveManualSlot, suggest } from './allocator';
@@ -26,18 +25,24 @@ export function neighboursFrom(index: CatalogIndex, callNoClean: string | null |
 
 type CopyLike = Pick<Book, 'titleId' | 'callNo' | 'department'>;
 
+const loadShelves = async (): Promise<Record<string, ShelfGeom>> => {
+  const rows = await apiGet<(Omit<ShelfGeom, 'shelfId'> & { id: string })[]>('/v1/catalog/shelves');
+  return Object.fromEntries(rows.map((d) => [d.id, { ...d, shelfId: d.id }]));
+};
+
+type TitleRow = { id: string; locMemory?: TitleMemory };
+const loadTitles = (ids: string[]) => apiGet<TitleRow[]>(`/v1/catalog/titles${qs({ ids: ids.join(',') })}`);
+
 export async function loadAllocatorContext(book: CopyLike, deps: ServiceDeps = {}): Promise<AllocCtx> {
-  const shelfSnap = await getDocs(collection(db, 'shelves'));
-  const shelves: Record<string, ShelfGeom> = {};
-  shelfSnap.docs.forEach((d) => (shelves[d.id] = { ...(d.data() as Omit<ShelfGeom, 'shelfId'>), shelfId: d.id }));
-  const [rulesSnap, titleSnap, modelSnap] = await Promise.all([
-    getDoc(doc(db, 'config', 'shelfRules')),
-    book.titleId ? getDoc(doc(db, 'titles', book.titleId)) : Promise.resolve(null),
-    getDoc(doc(db, 'shelfModel', 'dept'))
+  const [shelves, rules, titleRows, model] = await Promise.all([
+    loadShelves(),
+    apiGet<Partial<ShelfRules>>('/v1/config/shelfRules'),
+    book.titleId ? loadTitles([book.titleId]) : Promise.resolve([] as TitleRow[]),
+    apiGet<{ counts?: AllocCtx['deptModel'] }>('/v1/shelf/model')
   ]);
-  if (!rulesSnap.exists()) throw new Error('Shelf rules are not set up yet (run seed_placement.py)');
-  const titleMemory = (titleSnap?.exists() ? (titleSnap.data() as { locMemory?: TitleMemory }).locMemory : null) ?? null;
-  const deptModel = modelSnap.exists() ? ((modelSnap.data() as { counts?: AllocCtx['deptModel'] }).counts ?? {}) : {};
+  if (!Object.keys(rules).length) throw new Error('Shelf rules are not set up yet (run seed_placement.py)');
+  const titleMemory = titleRows[0]?.locMemory ?? null;
+  const deptModel = model.counts ?? {};
 
   let neighbours: Neighbour[] = [];
   const { clean } = normalizeCallNo(book.callNo);
@@ -45,16 +50,14 @@ export async function loadAllocatorContext(book: CopyLike, deps: ServiceDeps = {
     const index = deps.catalog ?? (await loadCatalog());
     const near = neighboursFrom(index, clean, 5, book.titleId);
     if (near.length) {
-      const snap = await getDocs(query(collection(db, 'titles'), where(documentId(), 'in', near.map((x) => x.titleId))));
       const homes = new Map<string, Slot>();
-      snap.docs.forEach((d) => {
-        const home = (d.data() as { locMemory?: TitleMemory }).locMemory?.home;
-        if (home) homes.set(d.id, home);
+      (await loadTitles(near.map((x) => x.titleId))).forEach((d) => {
+        if (d.locMemory?.home) homes.set(d.id, d.locMemory.home);
       });
       neighbours = near.filter((x) => homes.has(x.titleId)).map((x) => ({ callNoClean: x.callNoClean, title: x.title, slot: homes.get(x.titleId)! }));
     }
   }
-  return { rules: rulesSnap.data() as ShelfRules, shelves, titleMemory, neighbours, deptModel };
+  return { rules: rules as ShelfRules, shelves, titleMemory, neighbours, deptModel };
 }
 
 export async function suggestForCopy(book: Book, deps: ServiceDeps = {}): Promise<Suggestion> {
@@ -82,35 +85,20 @@ export async function suggestForNewBook(
   );
 }
 
+/** One task per return request: the server answers with the existing task when the id is already there. */
 export async function createReshelveTask(book: Book, requestId: string, deps: ServiceDeps = {}): Promise<ReshelveTask> {
-  const id = `RT-${requestId}`;
-  const ref = doc(db, 'reshelveTasks', id);
-  const existing = await getDoc(ref);
-  if (existing.exists()) return { ...(existing.data() as Omit<ReshelveTask, 'id'>), id };
   const suggestion = await suggestForCopy(book, deps);
-  const task: Omit<ReshelveTask, 'id'> = strip({
+  return apiPost<ReshelveTask>('/v1/shelf/reshelve-tasks', {
+    id: `RT-${requestId}`,
     copyId: book.id,
     titleId: book.titleId,
     title: book.title,
-    status: 'pending',
-    suggestion,
-    createdAt: deps.now ?? new Date().toISOString()
-  }) as Omit<ReshelveTask, 'id'>;
-  return runTransaction(db, async (tx) => {
-    const again = await tx.get(ref);
-    if (again.exists()) return { ...(again.data() as Omit<ReshelveTask, 'id'>), id };
-    tx.set(ref, task);
-    return { ...task, id };
+    suggestion
   });
 }
 
-function strip<T extends Record<string, unknown>>(o: T): T {
-  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
-}
-
-export async function listPendingTasks(): Promise<ReshelveTask[]> {
-  const snap = await getDocs(query(collection(db, 'reshelveTasks'), where('status', '==', 'pending'), orderBy('createdAt'), limit(50)));
-  return snap.docs.map((d) => ({ ...(d.data() as Omit<ReshelveTask, 'id'>), id: d.id }));
+export function listPendingTasks(): Promise<ReshelveTask[]> {
+  return apiGet<ReshelveTask[]>('/v1/shelf/reshelve-tasks?status=pending');
 }
 
 export function confirmTask(task: ReshelveTask, slot?: Slot, note?: string): Promise<PlacementResult> {
@@ -125,17 +113,16 @@ export function confirmTask(task: ReshelveTask, slot?: Slot, note?: string): Pro
 }
 
 export async function refreshTaskSuggestion(task: ReshelveTask, deps: ServiceDeps = {}): Promise<ReshelveTask> {
-  const snap = await getDoc(doc(db, 'books', task.copyId));
-  if (!snap.exists()) throw new Error('Book not found');
-  const suggestion = await suggestForCopy({ ...(snap.data() as Book), id: snap.id }, deps);
-  await updateDoc(doc(db, 'reshelveTasks', task.id), { suggestion });
+  const book = await getOrNull<Book>(`/v1/catalog/books/${seg(task.copyId)}`);
+  if (!book) throw new Error('Book not found');
+  const suggestion = await suggestForCopy(book, deps);
+  await apiPatch(`/v1/shelf/reshelve-tasks/${seg(task.id)}`, { suggestion });
   return { ...task, suggestion };
 }
 
 /** First free bay in the chosen shelf/row (hint bay first); null when the row is full or the shelf is unknown. */
 export async function resolveSlotForAdd(shelfId: string, row: number, bayHint?: number): Promise<Slot | null> {
-  const snap = await getDoc(doc(db, 'shelves', shelfId));
-  if (!snap.exists()) return null;
-  const shelves = { [shelfId]: { ...(snap.data() as Omit<ShelfGeom, 'shelfId'>), shelfId } };
-  return resolveManualSlot(shelves, shelfId, row, bayHint);
+  const shelf = (await loadShelves())[shelfId];
+  if (!shelf) return null;
+  return resolveManualSlot({ [shelfId]: shelf }, shelfId, row, bayHint);
 }

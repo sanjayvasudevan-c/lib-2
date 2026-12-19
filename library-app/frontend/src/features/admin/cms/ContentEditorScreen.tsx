@@ -7,7 +7,6 @@ import { useCmsEditor } from './useCmsEditor';
 import { useCmsSession } from './session';
 import { PreviewModal } from './PreviewModal';
 import { useStack } from '../../nav/SimpleStack';
-import { AdminServerNote, adminServerAvailable } from './adminServer';
 import { GenerateFromBook } from '../../reels/GenerateFromBook';
 
 const Btn: React.FC<{ id: string; label: string; onPress: () => void; tone?: 'primary' | 'ok' | 'dark' | 'plain'; disabled?: boolean }> = ({ id, label, onPress, tone = 'plain', disabled }) => (
@@ -26,8 +25,7 @@ export const ContentEditorScreen: React.FC<{ type: ContentType; id?: string }> =
   const { role } = useCmsSession();
   const stack = useStack();
   const [preview, setPreview] = useState(false);
-  const serverOk = adminServerAvailable();
-  const canPublishHere = serverOk && (role !== 'club_owner' || ['article', 'podcast', 'event'].includes(type));
+  const canPublishHere = role !== 'club_owner' || ['article', 'podcast', 'event'].includes(type);
   const publishAtIssue = ed.issues.find((i) => i.field === 'publishAt');
   const lockedKeys = ed.ownClub !== null && ['article', 'podcast', 'event'].includes(type) ? ['clubId'] : [];
 
@@ -73,7 +71,7 @@ export const ContentEditorScreen: React.FC<{ type: ContentType; id?: string }> =
 
       <View className="flex-row flex-wrap">
         <Btn id="act-save" label="Save draft" tone="primary" disabled={ed.busy} onPress={() => void ed.act.saveDraft()} />
-        {serverOk ? <Btn id="act-validate" label="Validate on server" disabled={ed.busy} onPress={() => void ed.act.validateRemote()} /> : null}
+        <Btn id="act-validate" label="Validate on server" disabled={ed.busy} onPress={() => void ed.act.validateRemote()} />
         <Btn id="act-preview" label="Preview" onPress={() => setPreview(true)} />
         {canPublishHere && ed.canPublish ? <Btn id="act-publish" label={ed.status === 'published' ? 'Republish' : 'Publish'} tone="ok" disabled={ed.busy} onPress={() => void ed.act.publish()} /> : null}
         {canPublishHere && ed.canUnpublish ? <Btn id="act-unpublish" label="Unpublish" tone="dark" disabled={ed.busy} onPress={() => void ed.act.unpublish()} /> : null}

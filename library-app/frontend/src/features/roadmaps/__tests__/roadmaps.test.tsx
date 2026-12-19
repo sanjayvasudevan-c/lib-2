@@ -8,8 +8,6 @@ import { decodeRoadmap } from '../../../services/roadmapRepository';
 import * as repo from '../../../services/roadmapRepository';
 import * as reqRepo from '../../../services/requestRepository';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: { currentUser: { uid: 'u1' } } }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn(), setDoc: jest.fn(), collection: jest.fn(), getDocs: jest.fn(), query: jest.fn(), where: jest.fn(), orderBy: jest.fn(), limit: jest.fn() }));
 jest.mock('../../../services/availabilityRepository', () => ({
   getAvailability: jest.fn().mockResolvedValue({ counts: { T1: 0, T2: 3 }, backOn: { T1: '2026-12-20' } })
 }));

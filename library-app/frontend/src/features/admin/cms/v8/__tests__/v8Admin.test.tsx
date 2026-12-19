@@ -3,8 +3,6 @@ import { Share } from 'react-native';
 import { ADMIN, EDITOR, renderAt } from '../../__tests__/__fixtures__/testkit';
 import { insightsCsv, requestsCsv, toCsv } from '../../../../../services/roadmapAdminApi';
 
-jest.mock('../../../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({}));
 const mockApi = { listAllRequests: jest.fn(), setRequestStatus: jest.fn(), getInsights: jest.fn(), recomputeRoadmaps: jest.fn() };
 jest.mock('../../../../../services/roadmapAdminApi', () => ({
   ...jest.requireActual('../../../../../services/roadmapAdminApi'),

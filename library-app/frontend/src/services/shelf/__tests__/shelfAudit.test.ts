@@ -1,5 +1,3 @@
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({}));
 jest.mock('../shelfRepository', () => ({ confirmPlacement: jest.fn() }));
 
 import { diffAudit } from '../shelfAudit';

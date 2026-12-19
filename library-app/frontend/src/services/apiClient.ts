@@ -1,5 +1,4 @@
 import { API_URL } from '../config/api';
-import { EDITION } from '../config/edition';
 import { clearTokens, getAccessToken, getRefreshToken, setTokens } from './tokenStore';
 
 export class ApiError extends Error {
@@ -15,23 +14,22 @@ export class ApiError extends Error {
   }
 }
 
-export class EditionError extends Error {
-  code = 'not_in_free_edition';
-  constructor(public path: string) {
-    super('not_in_free_edition');
-    this.name = 'EditionError';
-  }
-}
+type ApiInit = RequestInit & {
+  timeoutMs?: number;
+  auth?: boolean;
+  /** How to read a successful body (default JSON). `path` may then also be a pack or audio file. */
+  as?: 'text' | 'bytes';
+  _retried?: boolean;
+};
 
-/** No-op in the unified local/deployed backend mode (kept for test compatibility). */
-export function assertFreeEditionAllows(path: string, backendUrl: string, adminLocal: boolean, edition: string = EDITION): void {
-  if (edition !== 'free') return;
-  const loopback = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
-  const ok = adminLocal && loopback.test(backendUrl) && (path.startsWith('/v1/admin/') || path.startsWith('/v1/dev/'));
-  if (!ok) throw new EditionError(path);
+const sessionExpiredListeners = new Set<() => void>();
+/** Fires when the server refuses the refresh token: the stored session is gone. */
+export function onSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
 }
-
-type ApiInit = RequestInit & { timeoutMs?: number; auth?: boolean; _retried?: boolean };
 
 let refreshInFlight: Promise<boolean> | null = null;
 
@@ -47,7 +45,11 @@ async function tryRefresh(): Promise<boolean> {
         body: JSON.stringify({ refreshToken: rt }),
       });
       if (!res.ok) {
-        await clearTokens();
+        // Only a refused token ends the session; a server error is retried later.
+        if (res.status === 401 || res.status === 403) {
+          await clearTokens();
+          sessionExpiredListeners.forEach((l) => l());
+        }
         return false;
       }
       const data = await res.json();
@@ -70,7 +72,7 @@ async function tryRefresh(): Promise<boolean> {
  * refreshes it once on HTTP 401 before retrying.
  */
 export async function apiFetch<T = unknown>(path: string, init: ApiInit = {}): Promise<T> {
-  const { timeoutMs = 10000, auth: useAuth = true, _retried = false, headers, ...rest } = init;
+  const { timeoutMs = 10000, auth: useAuth = true, as, _retried = false, headers, ...rest } = init;
   const hdrs: Record<string, string> = { ...((headers as Record<string, string>) || {}) };
 
   if (useAuth) {
@@ -117,5 +119,7 @@ export async function apiFetch<T = unknown>(path: string, init: ApiInit = {}): P
     throw new ApiError(res.status, code, undefined, extra);
   }
   if (res.status === 204) return undefined as T;
+  if (as === 'text') return (await res.text()) as T;
+  if (as === 'bytes') return new Uint8Array(await res.arrayBuffer()) as T;
   return (await res.json()) as T;
 }

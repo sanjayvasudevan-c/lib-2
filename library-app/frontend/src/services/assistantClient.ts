@@ -1,5 +1,3 @@
-import { isFree } from '../config/edition';
-import { loadEngine, loadRequestRepository, loadRoadmapRepository } from '../features/assistant/local/lazy';
 import { ApiError, apiFetch } from './apiClient';
 
 /** What the student tapped. `confirm: true` actions are never sent until the student confirms (the client then calls V8). */
@@ -74,20 +72,8 @@ export function looksLikeQuestion(q: string): boolean {
   return t.includes('?') || /^(what|where|when|who|why|how|is|are|do|does|can|which|any|show|tell)\b/.test(t) || t.split(/\s+/).length >= 4;
 }
 
-/** Free edition: the engine runs on the device over the cached packs (lazy chunk, no network call of its own). */
-async function askOnDevice(q: string, context: AskContext): Promise<AskResult> {
-  try {
-    const { getLocalAssistant } = await loadEngine();
-    return (await getLocalAssistant()).ask(q, context);
-  } catch (err) {
-    return { fallback: 'local', reason: (err as Error)?.message === 'bad_query' ? 'bad_query' : 'unavailable' };
-  }
-}
-
-/** Asks the server (4 s timeout). The server keeps nothing between requests; the client sends back the last context.
- * In the free edition the question is answered on the device and nothing is sent anywhere. */
+/** Asks the server (4 s timeout). The server keeps nothing between requests; the client sends back the last context. */
 export async function ask(q: string, context: AskContext = EMPTY_CONTEXT): Promise<AskResult> {
-  if (isFree()) return askOnDevice(q, context);
   try {
     return await apiFetch<AskResponse>('/v1/assistant/ask', {
       method: 'POST',
@@ -108,7 +94,6 @@ export async function ask(q: string, context: AskContext = EMPTY_CONTEXT): Promi
 
 /** The confirmed write: only called after the student taps Confirm. These are the existing V8 endpoints. */
 export function runConfirmed(action: ChipAction): Promise<unknown> {
-  if (isFree()) return runConfirmedOnDevice(action);
   if (action.type === 'request_book') {
     return apiFetch('/v1/requests', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: action.title }) });
   }
@@ -120,19 +105,6 @@ export function runConfirmed(action: ChipAction): Promise<unknown> {
     });
   }
   return Promise.reject(new Error('not_a_confirmed_action'));
-}
-
-/** Free edition: the same confirmed writes through the client paths (request ledger and custom stage transactions). */
-async function runConfirmedOnDevice(action: ChipAction): Promise<unknown> {
-  if (action.type === 'request_book') {
-    const { createRequest } = await loadRequestRepository();
-    return createRequest({ title: action.title });
-  }
-  if (action.type === 'add_stage') {
-    const { addCustomStage } = await loadRoadmapRepository();
-    return addCustomStage(action.roadmapId, action.title, null);
-  }
-  throw new Error('not_a_confirmed_action');
 }
 
 export const needsConfirm = (a: ChipAction): boolean => 'confirm' in a && (a as { confirm?: boolean }).confirm === true;

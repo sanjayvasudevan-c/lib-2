@@ -1,8 +1,6 @@
 import { cleanup, fireEvent, waitFor } from '@testing-library/react-native';
 import { ADMIN, EDITOR, OWNER, renderAt } from './__fixtures__/testkit';
 
-jest.mock('../../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({}));
 const mockRepo = { listPage: jest.fn(), saveDraft: jest.fn(), counts: jest.fn() };
 const mockApi = { publish: jest.fn(), unpublish: jest.fn(), packStatus: jest.fn() };
 const mockWeekly = { draftThisWeek: jest.fn() };
@@ -52,7 +50,7 @@ it('candidates become items, in order, and publishing needs five items', async (
   expect(await ui.findByText('Published 2026-W51. Students see it now.')).toBeTruthy();
 });
 
-describeEdition('full', 'draft job button', () => {
+describe('draft job button', () => {
 it('"Draft this week" calls the job route and says nothing is published', async () => {
   mockWeekly.draftThisWeek.mockResolvedValue({ week: '2026-W51', status: 'created', candidates: 6 });
   const ui = await renderAt({ name: 'techWeekly' }, EDITOR);
@@ -68,16 +66,6 @@ it('a published week is reported as untouched', async () => {
   expect(await ui.findByText('2026-W51 is already published; nothing changed.')).toBeTruthy();
 });
 
-});
-
-describeEdition('free', 'start an issue by hand', () => {
-  it('has no draft-job button; "Start this week\'s issue" creates an empty draft and opens it', async () => {
-    const ui = await renderAt({ name: 'techWeekly' }, EDITOR);
-    expect(ui.queryByTestId('draft-week')).toBeNull();
-    expect(mockWeekly.draftThisWeek).not.toHaveBeenCalled();
-    await fireEvent.press(await ui.findByTestId('start-issue'));
-    await waitFor(() => expect(mockRepo.saveDraft).toHaveBeenCalledWith('weeklyIssue', expect.stringMatching(/^\d{4}-W\d{2}$/), expect.objectContaining({ items: [] }), expect.anything()));
-  });
 });
 
 it('manual items need a title, https link and note and cannot duplicate', async () => {

@@ -1,7 +1,7 @@
 import { APP_CONFIG } from '../config/env';
 import { IAuthRepository, RegisterInput, UserProfile, UserRole } from '../types';
 import { SEEDED_ACCOUNTS, StoredAccount } from './devAccounts';
-import { ApiError, apiFetch } from './apiClient';
+import { ApiError, apiFetch, onSessionExpired } from './apiClient';
 import { emailInDomain, VerificationRequiredError } from './authPolicy';
 import { clearTokens, getAccessToken, getRefreshToken, setTokens } from './tokenStore';
 
@@ -146,7 +146,7 @@ function toProfile(u: ApiUserPayload): UserProfile {
 }
 
 /**
- * First-party FastAPI + PostgreSQL Auth manager (replaces Firebase Auth).
+ * First-party FastAPI + PostgreSQL Auth manager.
  * Roles come strictly from the server-signed JWT / `/v1/auth/me`.
  */
 class ApiAuthManager implements IAuthRepository {
@@ -158,6 +158,10 @@ class ApiAuthManager implements IAuthRepository {
     if (APP_CONFIG.ALLOW_DEV_QUICK_LOGIN) {
       this.switchRoleForDev = (role) => this.switchRoleForDevImpl(role);
     }
+    onSessionExpired(() => {
+      this.currentUser = null;
+      this.notifyListeners();
+    });
     void this.restoreSession();
   }
 
@@ -171,8 +175,9 @@ class ApiAuthManager implements IAuthRepository {
       }
       const me = await apiFetch<ApiUserPayload>('/v1/auth/me');
       this.currentUser = toProfile(me);
-    } catch {
-      await clearTokens();
+    } catch (err) {
+      // An unreachable server must not sign the user out; only a refused token does.
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) await clearTokens();
       this.currentUser = null;
     }
     this.notifyListeners();
@@ -294,3 +299,29 @@ export const AuthService: IAuthRepository =
   APP_CONFIG.DATA_PROVIDER === 'mock'
     ? new LocalAuthManager()
     : new ApiAuthManager();
+
+const TOKEN_ERRORS: Record<string, string> = {
+  invalid_or_expired_token: 'That token is wrong or has expired. Ask for a new one.',
+  rate_limited: 'Too many tries. Wait a minute and try again.',
+  network: 'No connection. Try again.',
+  timeout: 'The server took too long. Try again.'
+};
+
+async function tokenCall(path: string, body: Record<string, string>): Promise<void> {
+  try {
+    await apiFetch(path, { method: 'POST', auth: false, body: JSON.stringify(body) });
+  } catch (err) {
+    const code = err instanceof ApiError ? err.code : '';
+    throw new Error(TOKEN_ERRORS[code] ?? 'Request failed. Please check your details.');
+  }
+}
+
+/** Email verification and password reset. Locally the token is printed by the API (no mail is sent). */
+export const AccountTokens = {
+  verifyEmail: (token: string) => tokenCall('/v1/auth/verify-email', { token: token.trim() }),
+  forgotPassword: (email: string) => tokenCall('/v1/auth/forgot-password', { email: email.trim().toLowerCase() }),
+  resetPassword(token: string, newPassword: string): Promise<void> {
+    if (newPassword.length < 8) return Promise.reject(new Error('Password must be at least 8 characters.'));
+    return tokenCall('/v1/auth/reset-password', { token: token.trim(), newPassword });
+  }
+};

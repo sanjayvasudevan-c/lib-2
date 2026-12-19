@@ -1,5 +1,4 @@
-import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../config/firebase';
+import { apiGet, qs } from './api.helpers';
 
 export interface Availability {
   counts: Record<string, number>;
@@ -11,17 +10,16 @@ const memo = new Map<string, { at: number; value: Availability }>();
 
 export type AvailabilityReader = (dept: string) => Promise<Availability>;
 
-const firestoreReader: AvailabilityReader = async (dept) => {
-  const snap = await getDoc(doc(db, 'availability', dept));
-  const d = snap.exists() ? (snap.data() as Partial<Availability>) : {};
+const apiReader: AvailabilityReader = async (dept) => {
+  const d = await apiGet<Partial<Availability>>(`/v1/catalog/availability${qs({ dept })}`);
   return { counts: d.counts ?? {}, backOn: d.backOn ?? {} };
 };
 
-/** One doc read per department, memoised for 2 minutes. */
+/** One request per department, memoised for 2 minutes. */
 export async function getAvailability(
   dept: string,
   now: number = Date.now(),
-  read: AvailabilityReader = firestoreReader
+  read: AvailabilityReader = apiReader
 ): Promise<Availability> {
   const hit = memo.get(dept);
   if (hit && now - hit.at < TTL_MS) return hit.value;

@@ -1,6 +1,5 @@
-import { doc, getDoc } from 'firebase/firestore';
 import { APP_CONFIG } from '../../config/env';
-import { db } from '../../config/firebase';
+import { apiGet } from '../api.helpers';
 import { fetchPackText } from '../catalogRepository';
 import { firestoreManifestSource } from '../packs/manifest';
 import { syncPack } from '../packs/packCache';
@@ -14,7 +13,7 @@ export interface ReelDeps {
 const TYPES = ['hook', 'fact', 'concept', 'quiz', 'stat', 'analogy', 'myth', 'where', 'roadmap', 'club'];
 
 async function defaultLoadPack(name: string): Promise<string> {
-  if (APP_CONFIG.DATA_PROVIDER !== 'firestore') throw new Error('packs are only read with the firestore provider');
+  if (APP_CONFIG.DATA_PROVIDER !== 'api') throw new Error('packs are only read with the api provider');
   return (await syncPack(name, { manifest: firestoreManifestSource, store: defaultPackStore(), fetchText: fetchPackText })).text;
 }
 
@@ -33,8 +32,7 @@ let limitsCache: ReelLimits | null = null;
 export async function loadLimits(): Promise<ReelLimits> {
   if (limitsCache) return limitsCache;
   try {
-    const snap = await getDoc(doc(db, 'config', 'app'));
-    const d = (snap.exists() ? snap.data() : {}) as { reelSessionSize?: number; reelSessionsPerDay?: number; quietHours?: { start?: string; end?: string } };
+    const d = (await apiGet('/v1/config/app')) as { reelSessionSize?: number; reelSessionsPerDay?: number; quietHours?: { start?: string; end?: string } };
     limitsCache = {
       sessionSize: d.reelSessionSize ?? DEFAULT_LIMITS.sessionSize,
       sessionsPerDay: d.reelSessionsPerDay ?? DEFAULT_LIMITS.sessionsPerDay,

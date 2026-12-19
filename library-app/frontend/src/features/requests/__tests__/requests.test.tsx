@@ -4,8 +4,6 @@ import { MyRequestsScreen } from '../MyRequestsScreen';
 import { RequestForm } from '../RequestForm';
 import * as repo from '../../../services/requestRepository';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: { currentUser: { uid: 'u1' } } }));
-jest.mock('firebase/firestore', () => ({ collection: jest.fn(), getDocs: jest.fn(), query: jest.fn(), where: jest.fn(), orderBy: jest.fn(), limit: jest.fn() }));
 jest.mock('../../../services/requestRepository', () => ({
   ...jest.requireActual('../../../services/requestRepository'),
   listMyRequests: jest.fn(), listTopRequests: jest.fn(), voteRequest: jest.fn(), createRequest: jest.fn()

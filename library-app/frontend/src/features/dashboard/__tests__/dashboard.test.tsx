@@ -3,8 +3,6 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 import { DashboardScreen } from '../DashboardScreen';
 import * as repo from '../../../services/statsRepository';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({}));
 jest.mock('../../../services/statsRepository', () => ({
   ...jest.requireActual('../../../services/statsRepository'),
   getMyStats: jest.fn(), getLeaderboard: jest.fn(), getLeaderboardOptIn: jest.fn(), setLeaderboardOptIn: jest.fn(),
@@ -25,7 +23,7 @@ beforeEach(() => {
   m.setNotificationPrefs.mockResolvedValue();
 });
 
-describeEdition('full', 'dashboard with server stats', () => {
+describe('dashboard with server stats', () => {
   it('shows level, streak, badges and board; opt-in toggle saves', async () => {
     await render(<DashboardScreen />);
     expect(await screen.findByText('Level 2')).toBeTruthy();
@@ -71,30 +69,5 @@ describeEdition('full', 'dashboard with server stats', () => {
       await fireEvent(screen.getByTestId('pref-push'), 'valueChange', false);
       await waitFor(() => expect(screen.getByTestId('pref-push').props.value).toBe(true));
     });
-  });
-});
-
-describeEdition('free', 'dashboard computed on the device', () => {
-  it('shows level, streak and badges, and hides the leaderboard and notification switches', async () => {
-    await render(<DashboardScreen />);
-    expect(await screen.findByText('Level 2')).toBeTruthy();
-    expect(screen.getByTestId('streak').props.children).toBe(3);
-    expect(screen.getByText('First Borrow')).toBeTruthy();
-    expect(screen.queryByTestId('optin')).toBeNull();
-    expect(screen.queryByTestId('pref-push')).toBeNull();
-    expect(screen.queryByTestId('pref-email')).toBeNull();
-    expect(screen.queryByText(/top readers/)).toBeNull();
-    expect(m.getLeaderboard).not.toHaveBeenCalled();
-    expect(m.getLeaderboardOptIn).not.toHaveBeenCalled();
-    expect(m.getNotificationPrefs).not.toHaveBeenCalled();
-  });
-
-  it('no stats yet and error with retry', async () => {
-    m.getMyStats.mockResolvedValueOnce(null);
-    await render(<DashboardScreen />);
-    expect(await screen.findByTestId('no-stats')).toBeTruthy();
-    m.getMyStats.mockRejectedValueOnce(new Error('x'));
-    await render(<DashboardScreen />);
-    expect(await screen.findByText('Could not load your stats.')).toBeTruthy();
   });
 });

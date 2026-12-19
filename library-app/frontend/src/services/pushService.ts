@@ -1,7 +1,6 @@
 export type PushStatus =
   | 'registered'
   | 'unsupported_web'
-  | 'unsupported_free_edition'
   | 'unsupported_simulator'
   | 'unsupported_expo_go'
   | 'no_project_id'

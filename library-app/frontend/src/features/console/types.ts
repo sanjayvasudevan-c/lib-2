@@ -22,6 +22,4 @@ export interface FeatureRow {
   howToTry: string;
   host?: ConsoleHost;
   target?: ConsoleTarget;
-  /** Free edition only: the feature needs a paid plan and is parked (FUTURE.md). The row then shows status 'parked' and no Open. */
-  parkedInFree?: boolean;
 }

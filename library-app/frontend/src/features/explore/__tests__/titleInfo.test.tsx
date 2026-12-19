@@ -4,8 +4,6 @@ import { TitleInfoScreen } from '../TitleInfoScreen';
 import { indexOf, CatalogTitle } from '../../../services/catalogRepository';
 import * as content from '../../../services/contentRepository';
 
-jest.mock('../../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn() }));
 jest.mock('../../../services/availabilityRepository', () => ({
   availableFor: jest.fn().mockResolvedValue({ available: 2, backOn: undefined })
 }));

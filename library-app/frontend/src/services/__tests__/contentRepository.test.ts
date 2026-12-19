@@ -1,5 +1,3 @@
-jest.mock('../../config/firebase', () => ({ db: {}, auth: {} }));
-jest.mock('firebase/firestore', () => ({ doc: jest.fn(), getDoc: jest.fn() }));
 import { getTitleContent, getTopicNames, resetContentForTests } from '../contentRepository';
 
 const pack = (kind: string, rows: unknown[]) => JSON.stringify({ schema: 1, kind, rows });

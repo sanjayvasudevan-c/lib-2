@@ -48,12 +48,12 @@ const memoManifest = {
 };
 
 async function defaultLoadPack(name: string): Promise<string> {
-  if (APP_CONFIG.DATA_PROVIDER !== 'firestore') throw new Error('packs are only read with the firestore provider');
+  if (APP_CONFIG.DATA_PROVIDER !== 'api') throw new Error('packs are only read with the api provider');
   return (await syncPack(name, { manifest: memoManifest, store: defaultPackStore(), fetchText: fetchPackText })).text;
 }
 
 async function defaultListWeeks(): Promise<string[]> {
-  if (APP_CONFIG.DATA_PROVIDER !== 'firestore') return [];
+  if (APP_CONFIG.DATA_PROVIDER !== 'api') return [];
   const m = await memoManifest.get();
   return Object.keys(m?.packs ?? {}).filter((n) => n.startsWith('weekly-')).map((n) => n.slice(7));
 }
