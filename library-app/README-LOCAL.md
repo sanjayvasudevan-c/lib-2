@@ -70,13 +70,12 @@ emulator needs no setting: without `EXPO_PUBLIC_API_URL` the app uses `10.0.2.2:
 
 ## Reset the database
 
-This deletes all local data.
+This deletes all local data. Stop `dev.sh` first and keep PostgreSQL running (use your `PG_PORT` if you changed it).
 
 ```bash
-cd backend
-.venv/bin/alembic downgrade base
-rm -rf ../packs-data
-cd .. && SETUP_ONLY=1 ./scripts/dev.sh
+backend/.venv/bin/python -c "import psycopg; psycopg.connect('host=127.0.0.1 port=5433 user=library password=library_dev_password dbname=postgres', autocommit=True).execute('drop database if exists library_nav with (force)')"
+rm -rf packs-data
+SETUP_ONLY=1 ./scripts/dev.sh
 ```
 
 ## Tests

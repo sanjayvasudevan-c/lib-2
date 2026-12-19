@@ -94,3 +94,31 @@ Not done / known:
 - Frontend, `firestore.rules*`, `functions/` and `infra/` were not touched.
 
 Backend tests: 685 passed, 1 failed (the latency budget above), 2 skipped, against library_nav_test.
+
+## Frontend port, cleanup and local run (19 Dec 2026)
+
+- Every `firebase/*` use now goes through `apiClient` (token attach and refresh). Live listeners became polling: books,
+  loans and requests every 15 s, Read Later every 60 s. Packs are read through `apiPackSource`.
+- `EDITION`/`isFree`/`isFull`, the `firebase` packages and `config/firebase.ts` are gone; `npm ci` works again.
+- Removed with the free edition: the on-device assistant engine (`features/assistant/local`), the on-device notices, stats,
+  renewal and stage-suggestion code, `startIssue` in the Tech Weekly editor (the server draft job does it), and the
+  console's on-device recompute buttons.
+- Exported names were kept (`FirestoreBookRepository`, `FirestoreLendingRepository`, `firestoreManifestSource`); renaming
+  them is an optional follow-up.
+- Screen changes (existing styles reused): AuthScreen gained "Verify email" and "Forgot password?" with a token field and a
+  notice box; Quick Test Accounts now lists the seeded accounts. Admin screens lost the "library computer" gating and note.
+  ProfileScreen no longer reads loans after sign out.
+- Deleted: `firebase*.json`, `firestore.rules.tmpl`, `firestore.indexes.json`, `storage.rules.tmpl`, `functions/`,
+  `edition-manifest.json`, `scripts/build-rules.cjs`, `scripts/free-edition-audit.cjs`, `infra/`, `FUTURE.md`,
+  `seed/fixtures/parity/`, `backend/scripts/export_parity_fixtures.py`, emulator and rules Jest configs. CI is
+  `.github/workflows/library-app-ci.yml` with a PostgreSQL service (not yet run on GitHub).
+- Deleted tests: `test_functions_domain.py`; frontend `buildRules`, `editionManifest`, `freeEditionAudit`, `edition`,
+  `DeployedFreeApp`, `assistant/local` golden and parity, `assistantClientFree`, `deviceNotices`, `myLoans`, `noBillableCall`,
+  `pushRuntimeFree`, `requestsFree`, `utils/{notices,renewal,stageSuggest,stats}`, `firestorePackSource` (replaced by
+  `apiPackSource`), all `*.emulator.test.ts` and `tests/rules/`. The free-edition cases inside kept test files went too.
+  The emulator and rules tests have no one-to-one replacement; server behaviour is covered by the backend tests.
+- `scripts/dev.sh` sets up a fresh clone, uses port 8765 (`API_PORT`) on 127.0.0.1 and writes random secrets to
+  `backend/.env`. Checked from a fresh clone with native PostgreSQL and with Docker (Docker is now available on this host).
+
+Results: frontend `tsc --noEmit` clean, Jest 747 passed with `PACK_PYTHON` set (without it `realPack` is skipped); backend
+675 passed, 1 failed (`test_v9_golden::test_real_gates` latency budget), 2 skipped.
