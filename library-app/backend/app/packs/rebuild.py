@@ -32,7 +32,7 @@ def build_named_pack(name: str, store: CmsStore) -> dict:
         return C.build_pack("reels", C.reels_rows(store.list("reels")))
     if name == "roadmaps":
         return C.build_pack("roadmaps", C.roadmaps_rows(store.list("roadmaps")))
-    if name == "assistant":  # free edition: the intent classifier's weights, trained from the other packs' documents
+    if name == "assistant":  # the intent classifier's weights, trained from the other packs' documents
         from app.assistant.packbuild import build_assistant_pack, source_packs
 
         return build_assistant_pack(source_packs(store))

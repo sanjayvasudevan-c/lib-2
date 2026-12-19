@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 from typing import Callable, Protocol
 
 from app.cms.store import CmsStore
-from app.packs import storage as gcs_storage
 from app.packs.builder import PackBlob, encode_pack, history_entry
 
 KEEP = 5
@@ -41,17 +40,6 @@ class MemoryPackStorage:
 
     def read(self, name, v):
         return self.objects[(name, v)].gz
-
-
-class GcsPackStorage:
-    def __init__(self, bucket_obj, bucket_name: str, emulator_host: str | None = None) -> None:
-        self.bucket, self.bucket_name, self.host = bucket_obj, bucket_name, emulator_host
-
-    def upload(self, name, v, blob):
-        return gcs_storage.upload_pack(self.bucket, self.bucket_name, name, v, blob, self.host)
-
-    def read(self, name, v):
-        return gcs_storage.download_pack(self.bucket, name, v)
 
 
 class PublishResult(dict):

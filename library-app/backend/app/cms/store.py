@@ -1,4 +1,4 @@
-"""Store port for CMS documents: a Protocol, an in-memory fake for tests, and (Task 9) a Firestore adapter."""
+"""Store port for CMS documents: a Protocol, an in-memory fake for tests (PostgreSQL: app/db/sql_store.py)."""
 from __future__ import annotations
 
 import copy
@@ -17,6 +17,7 @@ class StoreTx(Protocol):
     def get(self, col: str, id: str) -> dict | None: ...
     def list(self, col: str, *, where: Iterable[Where] = ()) -> list[dict]: ...
     def set(self, col: str, id: str, data: dict, merge: bool = False) -> None: ...
+    def delete(self, col: str, id: str) -> None: ...
 
 
 class CmsStore(Protocol):
@@ -57,6 +58,9 @@ class _MemoryTx:
     def set(self, col, id, data, merge=False):
         self.ops.append((col, id, copy.deepcopy(data), merge))
 
+    def delete(self, col, id):
+        self.ops.append((col, id, None, False))
+
 
 class MemoryStore:
     """In-memory CmsStore. Counts writes and commits so tests can assert 'nothing was written'."""
@@ -73,7 +77,10 @@ class MemoryStore:
             tx = _MemoryTx(self)
             out = fn(tx)
             for col, id, data, merge in tx.ops:
-                self.set(col, id, data, merge)
+                if data is None:
+                    self.delete(col, id)
+                else:
+                    self.set(col, id, data, merge)
             return out
 
     def get(self, col, id):
