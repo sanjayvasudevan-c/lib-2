@@ -1,7 +1,7 @@
 """Stage-to-book suggestions: topic overlap + BM25 over stage text + a recency bonus, then a coverage verdict.
 
 Pure functions, no IO. The corpus is built from the published packs (catalog, content, chapters, topics), so a
-recompute reads four Storage objects and no Firestore collection.
+recompute reads four stored packs and no collection.
 
 Score of a title for a stage = 0.5 * topic overlap + 0.4 * text relevance + 0.1 * recency.
 A title is a *candidate* only when it also has lexical evidence (text relevance >= MIN_TEXT): a shared topic tag alone
@@ -209,7 +209,7 @@ def coverage_of(cands: list[Candidate], tech: bool, now_year: int) -> str:
 
 
 def suggest_stage(stage: dict, corpus: Corpus, now_year: int, *, topics: list[str] | None = None) -> StageResult:
-    stage_topics = set(stage.get("topics") if topics is None else topics)
+    stage_topics = set((stage.get("topics") if topics is None else topics) or [])
     pinned = [t for t in stage.get("pinnedTitleIds") or [] if t in corpus.titles]
     text = corpus.bm25(stage_query(stage))
     cands: dict[str, Candidate] = {}

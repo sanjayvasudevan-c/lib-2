@@ -106,6 +106,14 @@ def my_requests(store, uid: str, limit: int = 30) -> list[dict]:
     return [{"id": o["id"], **docs[o["id"]]} for o in owned if o["id"] in docs]
 
 
+def list_requests(store, uid: str, *, everything: bool = False) -> list[dict]:
+    """Highest voted first: the top 30 open ones, or the top 100 of any status for admins."""
+    where = [] if everything else [("status", "==", "open")]
+    rows = store.list("bookRequests", where=where, order_by="-voteCount", limit=100 if everything else 30)
+    voters = store.get_many("requestVoters", [r["id"] for r in rows])
+    return [{**r, "votedByMe": uid in (voters.get(r["id"]) or {}).get("uids", {})} for r in rows]
+
+
 def vote(store, uid: str, request_id: str, now: datetime) -> dict:
     try:
         ratelimit.hit(store, uid, "request-vote-min", VOTES_PER_MINUTE, 60, now.timestamp())

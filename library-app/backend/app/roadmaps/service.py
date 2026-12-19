@@ -44,6 +44,8 @@ def recompute(store, publisher, now_year: int, *, actor: str = "scheduler", corp
         return {"skipped": "catalog_pack_missing", "roadmaps": []}
     report, changed = [], 0
     for doc in store.list("roadmaps"):
+        if doc.get("status") == "archived":
+            continue
         stages, out_stages = doc.get("stages") or [], []
         rows = []
         for st in stages:
@@ -78,7 +80,7 @@ def recompute_step(cms, now_year: int) -> dict:
 
 
 def publish_pending_with_suggestions(publisher, store, build, now_year: int, actor: str = "admin-local") -> dict:
-    """Free edition (no nightly job): publish what is pending, then recompute stage suggestions from the packs just published.
+    """No nightly job locally: publish what is pending, then recompute stage suggestions from the packs just published.
     A change republishes the roadmaps pack. Never raises from the recompute (the publish result is returned regardless)."""
     published = publisher.publish_pending(build)
     try:

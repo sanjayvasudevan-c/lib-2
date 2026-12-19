@@ -1,4 +1,4 @@
-"""Shelf geometry + department table: load, validate and turn into Firestore documents (design-v2 6.1/6.2)."""
+"""Shelf geometry + department table: load, validate and turn into store documents (design-v2 6.1/6.2)."""
 from __future__ import annotations
 
 import json

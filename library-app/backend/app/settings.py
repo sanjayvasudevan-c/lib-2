@@ -1,13 +1,15 @@
 import os
 from functools import lru_cache
-from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
+DEV_JWT_SECRET = "dev-insecure-change-me-in-production-32bytes"
+DEV_JOB_SECRET = "dev-internal-job-secret"
+
+
 class Settings(BaseSettings):
-    # Kept temporarily for backward compatibility with existing tests; all routers mount unconditionally now.
-    edition: Literal["free", "full"] = "full"
     # Fail closed: anything not explicitly 'dev' or 'development' is production.
     app_env: str = "prod"
     # Empty domain denies every user (fail closed).
@@ -23,16 +25,29 @@ class Settings(BaseSettings):
         "DATABASE_URL",
         "postgresql+psycopg://library:library_dev_password@127.0.0.1:5433/library_nav",
     )
-    jwt_secret: str = os.environ.get("JWT_SECRET", "dev-insecure-change-me-in-production-32bytes")
-    internal_job_secret: str = os.environ.get("INTERNAL_JOB_SECRET", "dev-internal-job-secret")
+    # No defaults outside dev: create_app refuses to start without real secrets (see check_secrets).
+    jwt_secret: str = ""
+    internal_job_secret: str = ""
     packs_dir: str = os.environ.get("PACKS_DIR", "")
     # Optional real senders (console logger used when empty).
     brevo_api_key: str = ""
     mail_sender: str = ""
-    gcp_project: str = ""
-    scheduler_sa_email: str = ""
-    internal_audience: str = ""
-    packs_bucket: str = ""
+
+    @model_validator(mode="after")
+    def _dev_secrets(self):
+        if self.is_dev:
+            self.jwt_secret = self.jwt_secret or DEV_JWT_SECRET
+            self.internal_job_secret = self.internal_job_secret or DEV_JOB_SECRET
+        return self
+
+    def check_secrets(self) -> None:
+        if self.is_dev:
+            return
+        bad = [n for n, v, dev in (("JWT_SECRET", self.jwt_secret, DEV_JWT_SECRET),
+                                   ("INTERNAL_JOB_SECRET", self.internal_job_secret, DEV_JOB_SECRET))
+               if not v or v == dev or v.startswith("change-me") or len(v) < (32 if n == "JWT_SECRET" else 16)]
+        if bad:
+            raise RuntimeError(f"refusing to start: set {' and '.join(bad)} (or APP_ENV=dev for local development)")
 
     @property
     def is_dev(self) -> bool:

@@ -17,7 +17,7 @@ class Notifier(Protocol):
 
 
 class InAppNotifier:
-    """Free edition: writes the in-app notice only. Never builds an HTTP client, never pushes or emails."""
+    """Writes the in-app notice only. Never builds an HTTP client, never pushes or emails."""
 
     def __init__(self, store, now_iso):
         self.store, self.now_iso = store, now_iso

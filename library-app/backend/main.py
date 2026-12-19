@@ -10,6 +10,7 @@ DEV_ORIGINS = ["http://localhost:8081", "http://localhost:19006", "http://localh
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    settings.check_secrets()
     dev = settings.is_dev
 
     app = FastAPI(
@@ -35,10 +36,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(internal_router, prefix="/internal")
 
     if dev:
-        from app.api.dev_mock import router as dev_mock_router
-
-        app.include_router(dev_mock_router, prefix="/api")
-
         from app.api.v1.dev import router as dev_router
 
         app.include_router(dev_router, prefix="/v1/dev")
@@ -46,4 +43,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+def __getattr__(name: str):
+    """`uvicorn main:app` builds the app on first use, so importing this module never needs the secrets."""
+    if name == "app":
+        globals()["app"] = create_app()
+        return globals()["app"]
+    raise AttributeError(name)

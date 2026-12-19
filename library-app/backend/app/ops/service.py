@@ -29,7 +29,7 @@ def renew_loan(store, notifier: Notifier, uid: str, loan_id: str, now: datetime)
         dept, tid = book.get("availDept"), book.get("titleId")
         av = (tx.get("availability", dept) if dept and tid else None) or {}
         old_due = loan_due(loan)
-        patch = plan_renewal(loan, uid, today, rules, bool(pending))
+        patch = {**plan_renewal(loan, uid, today, rules, bool(pending)), "updatedAt": now.isoformat()}
         tx.set("loans", loan_id, patch, merge=True)
         if book_id:
             tx.set("books", book_id, {"unavailableUntil": patch["dueDate"]}, merge=True)

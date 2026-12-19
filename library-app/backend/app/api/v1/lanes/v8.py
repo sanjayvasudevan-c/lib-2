@@ -63,6 +63,12 @@ class MissesBody(BaseModel):
     notHeld: list[str] = []
 
 
+@router.get("/requests")
+def list_requests(all: bool = False, user: CurrentUser = Depends(require_user), svc=Depends(get_cms_service)):
+    """Open requests by votes (admins with `all=true`: every status). Never says who asked or voted."""
+    return {"requests": requests_mod.list_requests(svc.store, user.uid, everything=all and user.role == "admin")}
+
+
 @router.post("/requests")
 def create_request(body: RequestBody, user: CurrentUser = Depends(require_user), svc=Depends(get_cms_service),
                    now: datetime = Depends(get_now)):

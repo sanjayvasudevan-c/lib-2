@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from fastapi import Depends, Header, HTTPException
 
 from app.auth_security import decode_access_token
+from app.db.base import get_session_factory
+from app.db.models import User
 from app.settings import Settings, get_settings
 
 log = logging.getLogger(__name__)
@@ -30,6 +32,16 @@ def verify_token(token: str, secret: str) -> dict:
     return decode_access_token(token, secret)
 
 
+def load_account(database_url: str, uid: str) -> dict | None:
+    """The account as it is now, so a disabled user or a changed role takes effect before the token expires."""
+    with get_session_factory(database_url)() as session:
+        user = session.get(User, uid)
+        if user is None:
+            return None
+        return {"email": user.email, "role": user.role, "clubId": user.club_id, "disabled": user.disabled,
+                "email_verified": user.email_verified}
+
+
 def _bearer_token(authorization: str | None) -> str:
     if not authorization:
         raise HTTPException(status_code=401, detail="missing_token")
@@ -50,6 +62,16 @@ def require_user(
         log.warning("jwt token rejected: %s", type(exc).__name__)
         raise HTTPException(status_code=401, detail="invalid_token")
 
+    uid = str(claims.get("uid") or claims.get("sub") or "")
+    if not uid:
+        raise HTTPException(status_code=401, detail="invalid_token")
+    account = load_account(settings.database_url, uid)
+    if account is None:
+        raise HTTPException(status_code=401, detail="invalid_token")
+    if account.get("disabled"):
+        raise HTTPException(status_code=401, detail="user_disabled")
+    claims = account
+
     if claims.get("email_verified") is not True:
         raise HTTPException(status_code=403, detail="email_not_verified")
     email = claims.get("email")
@@ -62,9 +84,6 @@ def require_user(
         role = "student"  # fail closed: an owner without a club has no rights
     if role != "club_owner":
         club_id = None
-    uid = str(claims.get("uid") or claims.get("sub") or "")
-    if not uid:
-        raise HTTPException(status_code=401, detail="invalid_token")
     return CurrentUser(uid=uid, email=email, role=role, club_id=club_id)
 
 

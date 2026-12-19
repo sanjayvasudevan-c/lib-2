@@ -1,8 +1,6 @@
-"""Admin role management backed by PostgreSQL (replaces Firebase custom claims)."""
+"""Admin role management backed by PostgreSQL."""
 from __future__ import annotations
 
-import uuid
-from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,8 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import CurrentUser, email_in_domain, require_admin
+from app.cms.audit import audit
+from app.cms.deps import get_store
 from app.db.base import get_db
-from app.db.models import AuditLog, User
+from app.db.models import User
 from app.settings import Settings, get_settings
 
 router = APIRouter()
@@ -48,6 +48,7 @@ def set_role(
     user: CurrentUser = Depends(require_admin),
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
+    store=Depends(get_store),
 ):
     """Admin-only: grant or revoke a role in PostgreSQL. Never changes own role."""
     if not body.uid and not body.email:
@@ -69,18 +70,9 @@ def set_role(
 
     target.role = body.role
     target.club_id = body.clubId.strip() if body.role == "club_owner" and body.clubId else None
-    db.add(
-        AuditLog(
-            id=str(uuid.uuid4()),
-            actor_uid=user.uid,
-            action="role.set",
-            target=target.uid,
-            summary=f"role={target.role}" + (f" club={target.club_id}" if target.club_id else ""),
-            data={"role": target.role, "clubId": target.club_id},
-            at=datetime.now(timezone.utc),
-        )
-    )
     db.commit()
+    audit(store, {"actorUid": user.uid, "action": "role.set", "target": target.uid,
+                  "summary": f"role={target.role}" + (f" club={target.club_id}" if target.club_id else "")})
     return {
         "uid": target.uid,
         "email": target.email,

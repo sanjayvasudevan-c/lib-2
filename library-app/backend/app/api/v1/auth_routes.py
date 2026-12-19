@@ -1,13 +1,13 @@
-"""First-party authentication routes (replaces Firebase Auth)."""
+"""First-party authentication routes."""
 from __future__ import annotations
 
-import logging
 import uuid
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.auth import CurrentUser, email_in_domain, require_user
@@ -24,7 +24,6 @@ from app.db.base import get_db
 from app.db.models import AuthActionToken, RateLimit, RefreshToken, User
 from app.settings import Settings, get_settings
 
-log = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -57,6 +56,11 @@ class ResetPasswordBody(BaseModel):
     newPassword: str = Field(min_length=8, max_length=128)
 
 
+@lru_cache
+def _dummy_hash() -> str:
+    return hash_password("no-such-account-password")
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -66,26 +70,41 @@ def _norm_email(email: str) -> str:
 
 
 def _check_rate_limit(db: Session, bucket: str, max_hits: int = 20, window_seconds: int = 60) -> None:
-    now = _utcnow()
-    row = db.get(RateLimit, bucket)
-    if row is None:
-        db.add(RateLimit(key=bucket, count=1, window_start=now, data={}))
-        db.flush()
-        return
-    if (now - row.window_start).total_seconds() >= window_seconds:
-        row.count = 1
-        row.window_start = now
-        db.flush()
-        return
-    if row.count >= max_hits:
-        raise HTTPException(status_code=429, detail="rate_limited")
-    row.count += 1
-    db.flush()
+    """Counted in its own committed transaction, so a request that later fails still uses up its attempt."""
+    with Session(db.get_bind()) as own, own.begin():
+        now = _utcnow()
+        if own.get_bind().dialect.name == "postgresql":
+            own.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"rl/{bucket}"})
+        row = own.get(RateLimit, bucket)
+        if row is None:
+            own.add(RateLimit(key=bucket, count=1, window_start=now, data={}))
+            return
+        start = row.window_start if row.window_start.tzinfo else row.window_start.replace(tzinfo=timezone.utc)
+        if (now - start).total_seconds() >= window_seconds:
+            row.count, row.window_start = 1, now
+            return
+        if row.count >= max_hits:
+            raise HTTPException(status_code=429, detail="rate_limited")
+        row.count += 1
 
 
-def _issue_session_tokens(db: Session, user: User, settings: Settings, family_id: str | None = None) -> dict:
+def _clear_rate_limit(db: Session, bucket: str) -> None:
+    with Session(db.get_bind()) as own, own.begin():
+        row = own.get(RateLimit, bucket)
+        if row is not None:
+            own.delete(row)
+
+
+def _dev_log(settings: Settings, what: str, email: str, token: str) -> None:
+    """No mail provider locally: the link goes to the console in dev only. Tokens are never logged elsewhere."""
+    if settings.is_dev:
+        print(f"[LOCAL EMAIL] {what} for {email}: token={token}")
+
+
+def _issue_session_tokens(db: Session, user: User, settings: Settings, family_id: str | None = None,
+                          refresh_id: str | None = None) -> dict:
     raw_refresh = new_opaque_token()
-    refresh_id = str(uuid.uuid4())
+    refresh_id = refresh_id or str(uuid.uuid4())
     fam = family_id or str(uuid.uuid4())
     db.add(
         RefreshToken(
@@ -166,9 +185,7 @@ def register(body: RegisterBody, request: Request, db: Session = Depends(get_db)
     raw_token = _create_action_token(db, user.uid, "verify_email")
     db.commit()
 
-    # Locally, print verification token/link to the backend console (no paid email provider required).
-    log.warning("[LOCAL EMAIL] Verify email for %s: /verify-email?token=%s", email, raw_token)
-    print(f"[LOCAL EMAIL] Verify email for {email}: token={raw_token}")
+    _dev_log(settings, "Verify email", email, raw_token)
     resp: dict = {"ok": True, "user": _user_payload(user), "message": "verification_sent"}
     if settings.is_dev:
         resp["devVerificationToken"] = raw_token
@@ -180,9 +197,14 @@ def login(body: LoginBody, request: Request, db: Session = Depends(get_db), sett
     client_ip = request.client.host if request.client else "unknown"
     _check_rate_limit(db, f"auth:login:{client_ip}", max_hits=30, window_seconds=60)
     email = _norm_email(body.email)
+    account_bucket = f"auth:login-account:{hash_token(email)}"
+    _check_rate_limit(db, account_bucket, max_hits=10, window_seconds=300)
     user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
-    if user is None or user.disabled or not verify_password(body.password, user.password_hash):
+    # An unknown email costs the same password hash as a wrong password.
+    password_ok = verify_password(body.password, user.password_hash if user else _dummy_hash())
+    if user is None or user.disabled or not password_ok:
         raise HTTPException(status_code=401, detail="invalid_credentials")
+    _clear_rate_limit(db, account_bucket)
     if not email_in_domain(user.email, settings.college_domain):
         raise HTTPException(status_code=403, detail="domain_not_allowed")
     if not user.email_verified:
@@ -220,9 +242,10 @@ def refresh(body: RefreshBody, db: Session = Depends(get_db), settings: Settings
     if user is None or user.disabled:
         raise HTTPException(status_code=401, detail="user_disabled")
 
-    tokens = _issue_session_tokens(db, user, settings, family_id=row.family_id)
+    next_id = str(uuid.uuid4())
+    tokens = _issue_session_tokens(db, user, settings, family_id=row.family_id, refresh_id=next_id)
     row.revoked_at = now
-    row.replaced_by = tokens["refreshToken"][:16]
+    row.replaced_by = next_id  # the row id, never any part of the token
     db.commit()
     return tokens
 
@@ -265,7 +288,7 @@ def resend_verification(body: EmailBody, request: Request, db: Session = Depends
     if user is not None and not user.email_verified:
         raw_token = _create_action_token(db, user.uid, "verify_email")
         db.commit()
-        print(f"[LOCAL EMAIL] Re-verify email for {email}: token={raw_token}")
+        _dev_log(settings, "Re-verify email", email, raw_token)
     resp: dict = {"ok": True}
     if settings.is_dev and raw_token:
         resp["devVerificationToken"] = raw_token
@@ -282,7 +305,7 @@ def forgot_password(body: EmailBody, request: Request, db: Session = Depends(get
     if user is not None and not user.disabled:
         raw_token = _create_action_token(db, user.uid, "reset_password")
         db.commit()
-        print(f"[LOCAL EMAIL] Reset password for {email}: token={raw_token}")
+        _dev_log(settings, "Reset password", email, raw_token)
     resp: dict = {"ok": True}
     if settings.is_dev and raw_token:
         resp["devResetToken"] = raw_token
