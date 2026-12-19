@@ -39,7 +39,12 @@ Note: Before branching, earlier uncommitted Blaze-plan changes (`docs/PLAN.md`, 
 
 ## New Dependencies
 
-(Will be listed here as they are added.)
+- Backend (`requirements.txt`):
+  - `sqlalchemy>=2.0.0` (2.1.10)
+  - `alembic>=1.13.0` (1.20.1)
+  - `psycopg[binary]>=3.2.0` (3.3.10)
+  - `argon2-cffi>=23.1.0` (25.1.0)
+  - `pyjwt>=2.9.0` (2.15.1, already present transitively)
 
 ## Screen-Level Changes
 
