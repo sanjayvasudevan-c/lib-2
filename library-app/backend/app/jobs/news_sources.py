@@ -42,7 +42,6 @@ class FixtureSource:
 
 def _get(url: str, headers: dict | None = None) -> str:  # pragma: no cover - network, live only
     req = urllib.request.Request(url, headers={"User-Agent": "tech-weekly-job", **(headers or {})})
-    # audit:allow live fetch is the full-edition internal job; admin local uses FixtureSource
     with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - https URLs built below
         return r.read().decode("utf-8", "replace")
 

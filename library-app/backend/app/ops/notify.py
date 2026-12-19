@@ -1,4 +1,3 @@
-# audit:allow-file Expo push and Brevo live here, but StoreNotifier is built only when edition is full (ops/deps.py); free uses InAppNotifier
 """Delivery of one notice: in-app doc always, Expo push and Brevo email when configured. Failures never raise."""
 from __future__ import annotations
 

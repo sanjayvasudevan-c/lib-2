@@ -1,5 +1,7 @@
 # Feature Inventory & Firestore Collection Map
 
+> Historical: written before the migration off Firebase. Service and collection names below describe the old code.
+
 Verified directly against `local-backend` (branched from `final-branch` at `6781393`).
 This table is the test checklist for Step 9 (Playwright browser testing).
 

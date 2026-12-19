@@ -3,18 +3,17 @@ on:
   push:
     paths:
       - 'library-app/**'
+      - 'data/**'
       - '.github/workflows/library-app-ci.yml'
   pull_request:
     paths:
       - 'library-app/**'
+      - 'data/**'
       - '.github/workflows/library-app-ci.yml'
 
 jobs:
   frontend:
     runs-on: ubuntu-latest
-    env:
-      # Single source of the college domain for generated rules (npm run rules:build).
-      COLLEGE_DOMAIN: college.edu
     defaults:
       run:
         working-directory: library-app/frontend
@@ -25,11 +24,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: library-app/frontend/package-lock.json
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      # Python for the real-pack build (read-budget gate) and the sample-loader emulator test.
+      # Python builds the real catalog pack that the realPack test reads.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -41,18 +36,21 @@ jobs:
       - run: npm test
         env:
           PACK_PYTHON: python
-      # PACK_PYTHON/PYTHON must be set: the read-budget suite fails (does not skip) without it.
-      - run: npm run test:emulator
-        env:
-          PACK_PYTHON: python
-      - run: npm run test:import:emulator
-        env:
-          PYTHON: python
-      - run: npm run test:rules
-      - run: npm run test:rules:storage
 
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: library
+          POSTGRES_PASSWORD: library_dev_password
+          POSTGRES_DB: library_nav_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U library -d library_nav_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: library-app/backend
@@ -65,3 +63,5 @@ jobs:
           cache-dependency-path: library-app/backend/requirements.txt
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://library:library_dev_password@127.0.0.1:5433/library_nav_test

@@ -1,4 +1,3 @@
-# audit:allow-file optional local onnx path: runs on-process, makes no network call, off unless weights are present
 """Fine-tuned small-transformer path, served with onnxruntime + tokenizers + numpy (no torch, no transformers at serve time).
 
 Artifacts (written by backend/scripts/assistant/*, never committed) live in one folder:
