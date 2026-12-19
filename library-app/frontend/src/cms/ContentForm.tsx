@@ -45,8 +45,8 @@ export const ContentForm: React.FC<ContentFormProps> = ({ spec, value, onChange,
       return (
         <View>
           <Comp field={f} path={path} value={v} onChange={set} errors={errors} ctx={ctx} readOnly={ro} renderField={renderField} />
-          {mine.map((e) => (
-            <Text key={e.code} testID={`error-${key}`} className="text-xs text-red-600 mt-1">{issueMessage(e.code)}</Text>
+          {mine.map((e, n) => (
+            <Text key={`${e.code}-${n}`} testID={`error-${key}`} className="text-xs text-red-600 mt-1">{issueMessage(e.code)}</Text>
           ))}
         </View>
       );

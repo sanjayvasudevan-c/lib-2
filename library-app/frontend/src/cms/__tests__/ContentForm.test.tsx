@@ -21,6 +21,13 @@ function Harness({ spec, initial = {}, errors = [], readOnly, spy }: { spec: Con
 }
 
 describe('ContentForm', () => {
+  it('lists two issues with the same code on one field without a duplicate key', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    await render(<Harness spec={SPECS.weeklyIssue} errors={[{ field: 'items', code: 'too_few' }, { field: 'items', code: 'too_few' }]} />);
+    expect(error.mock.calls.filter((c) => String(c[0]).includes('same key'))).toEqual([]);
+    error.mockRestore();
+  });
+
   it.each(CONTENT_TYPES)('%s: renders one control per visible field', async (type) => {
     const spec = SPECS[type];
     const ui = await render(<Harness spec={spec} />);
