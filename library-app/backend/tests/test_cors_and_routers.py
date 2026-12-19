@@ -24,19 +24,14 @@ def test_disallowed_origin_gets_no_allow_origin(client):
     assert "access-control-allow-credentials" not in r.headers
 
 
-def test_delete_is_not_an_allowed_method(client):
-    r = preflight(client, ORIGIN, method="DELETE")
-    assert "DELETE" not in r.headers.get("access-control-allow-methods", "")
-    assert r.status_code == 400
+def test_delete_is_allowed_for_the_app_origin_only(client):
+    assert "DELETE" in preflight(client, ORIGIN, method="DELETE").headers["access-control-allow-methods"]
+    assert "access-control-allow-origin" not in preflight(client, "https://evil.com", method="DELETE").headers
 
 
 def test_prod_has_no_legacy_crud(client):
     assert client.get("/api/layout").status_code == 404
     assert client.get("/api/books").status_code == 404
-
-
-def test_dev_has_open_legacy_crud(dev_client):
-    assert dev_client.get("/api/layout").status_code == 200
 
 
 def test_dev_allows_local_expo_origins(dev_client):

@@ -1,22 +1,20 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
+import app.auth as auth_mod
+from app.db.base import Base, normalize_database_url
+from app.db.sql_store import SqlStore
 from app.settings import Settings
 from main import create_app
 
-def pytest_collection_modifyitems(config, items):
-    """EDITION (default free) selects which edition-specific tests run; the rest are skipped, never faked."""
-    import os
-
-    edition = os.environ.get("EDITION", "free") or "free"
-    for item in items:
-        if edition == "free" and item.get_closest_marker("full_only"):
-            item.add_marker(pytest.mark.skip(reason="full edition only (parked in the free edition, see FUTURE.md)"))
-        if edition == "full" and item.get_closest_marker("free_only"):
-            item.add_marker(pytest.mark.skip(reason="free edition only"))
-
-
 SA = "sched@p.iam.gserviceaccount.com"
+JOB_SECRET = "test-internal-job-secret"
+TEST_DB_URL = normalize_database_url(os.environ.get(
+    "TEST_DATABASE_URL", "postgresql+psycopg://library:library_dev_password@127.0.0.1:5433/library_nav_test"))
 
 
 def make_settings(**kw) -> Settings:
@@ -24,11 +22,20 @@ def make_settings(**kw) -> Settings:
         app_env="prod",
         college_domain="college.edu",
         cors_origins=["https://lib.college.edu"],
-        scheduler_sa_email=SA,
-        internal_audience="https://api",
+        jwt_secret="test-jwt-secret-at-least-32-bytes-long",
+        internal_job_secret=JOB_SECRET,
     )
     base.update(kw)
     return Settings(**base)
+
+
+def fake_auth(monkeypatch, claims) -> dict:
+    """Any bearer token signs in as `claims` (a dict, or a function returning one for changing identities),
+    for both the token and the account record. Returns the headers."""
+    who = claims if callable(claims) else lambda: claims
+    monkeypatch.setattr(auth_mod, "verify_token", lambda token, secret: dict(who()))
+    monkeypatch.setattr(auth_mod, "load_account", lambda url, uid: dict(who()))
+    return {"Authorization": "Bearer t"}
 
 
 @pytest.fixture
@@ -44,3 +51,17 @@ def client(settings) -> TestClient:
 @pytest.fixture
 def dev_client() -> TestClient:
     return TestClient(create_app(make_settings(app_env="dev")))
+
+
+@pytest.fixture
+def db():
+    """A fresh schema in the test database (never any other database): (session factory, SqlStore)."""
+    assert TEST_DB_URL.rsplit("/", 1)[-1].endswith("_test"), "refusing to wipe a database not named *_test"
+    engine = create_engine(TEST_DB_URL, pool_pre_ping=True)
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    sf = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    try:
+        yield sf, SqlStore(sf)
+    finally:
+        engine.dispose()

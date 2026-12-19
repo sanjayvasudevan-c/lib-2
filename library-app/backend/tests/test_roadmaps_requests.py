@@ -17,7 +17,6 @@ def ask(c, title="Kubernetes in Action", **kw):
     return c.post("/v1/requests", headers=H, json={"title": title, **kw})
 
 
-@pytest.mark.full_only
 def test_create_request_counts_the_requesters_own_vote(env):
     c, store, state = go(env)
     r = ask(c, author="Marko Luksa", topic="t-git", roadmapStageRef="devops/s2")
@@ -27,7 +26,6 @@ def test_create_request_counts_the_requesters_own_vote(env):
     assert store.get(f"bookRequests/{r.json()['id']}/votes", "s1") is not None
 
 
-@pytest.mark.full_only
 def test_same_title_from_another_student_becomes_a_vote_not_a_second_request(env):
     c, store, state = go(env)
     first = ask(c).json()
@@ -39,7 +37,6 @@ def test_same_title_from_another_student_becomes_a_vote_not_a_second_request(env
     assert again["voteCount"] == 2
 
 
-@pytest.mark.full_only
 def test_vote_once_even_if_the_receipt_doc_is_deleted(env):
     c, store, state = go(env)
     rid = ask(c).json()["id"]
@@ -52,7 +49,6 @@ def test_vote_once_even_if_the_receipt_doc_is_deleted(env):
     assert store.get("bookRequests", rid)["voteCount"] == 2
 
 
-@pytest.mark.full_only
 def test_vote_on_missing_or_closed_request(env):
     c, store, state = go(env)
     assert c.post("/v1/requests/nope/vote", headers=H).status_code == 404
@@ -66,21 +62,18 @@ def test_vote_on_missing_or_closed_request(env):
 
 @pytest.mark.parametrize("body", [{"title": ""}, {"title": "x"}, {"title": "y" * 121}, {"title": "<b>hi</b>"}, {"title": "ok title", "author": "<"},
                                   {"title": "ok title", "topic": "Not A Slug"}, {"title": "ok title", "roadmapStageRef": "x"}])
-@pytest.mark.full_only
 def test_request_validation(env, body):
     c, store, state = go(env)
     assert c.post("/v1/requests", headers=H, json=body).status_code == 422
     assert store.list("bookRequests") == []
 
 
-@pytest.mark.full_only
 def test_a_book_the_library_already_holds_is_refused_with_its_id(env):
     c, store, state = go(env)
     r = ask(c, title="Linux in a Nutshell")
     assert r.status_code == 409 and r.json() == {"detail": "already_in_library", "titleId": "B"}
 
 
-@pytest.mark.full_only
 def test_request_spam_is_capped_per_minute_and_per_day_and_by_open_total(env):
     c, store, state = go(env)
     codes = [ask(c, title=f"Book number {i}").status_code for i in range(5)]
@@ -97,7 +90,6 @@ def test_request_spam_is_capped_per_minute_and_per_day_and_by_open_total(env):
     assert r.status_code == 409 and r.json()["detail"] == "too_many_open_requests"
 
 
-@pytest.mark.full_only
 def test_admin_status_is_admin_only_validated_and_audited(env):
     c, store, state = go(env)
     rid = ask(c).json()["id"]
@@ -114,7 +106,6 @@ def test_admin_status_is_admin_only_validated_and_audited(env):
     assert any(a["action"] == "request.status" for a in store.list("auditLog"))
 
 
-@pytest.mark.full_only
 def test_misses_are_aggregated_without_uids_capped_and_rate_limited(env):
     c, store, state = go(env)
     r = c.post("/v1/insights/misses", headers=H, json={"terms": ["Kubernetes!", "kubernetes", "  ", "a"], "notHeld": ["The Rust Book"]})
@@ -129,7 +120,6 @@ def test_misses_are_aggregated_without_uids_capped_and_rate_limited(env):
     assert codes[-1] == 429
 
 
-@pytest.mark.full_only
 def test_admin_insights_summary(env):
     c, store, state = go(env)
     c.post("/v1/insights/misses", headers=H, json={"terms": ["terraform"], "notHeld": ["Rust Book"]})
@@ -143,7 +133,6 @@ def test_admin_insights_summary(env):
     assert j["requests"] == {"total": 1, "byStatus": {"open": 1}}
 
 
-@pytest.mark.full_only
 def test_no_student_readable_doc_names_the_requester_and_mine_is_served_by_the_api(env):
     c, store, state = go(env)
     rid = ask(c).json()["id"]
@@ -164,7 +153,6 @@ def test_no_student_readable_doc_names_the_requester_and_mine_is_served_by_the_a
     assert {m["title"] for m in c.get("/v1/requests/mine", headers=H).json()["requests"]} == {"Other student's book"}
 
 
-@pytest.mark.full_only
 def test_open_cap_drops_when_a_request_is_closed(env):
     c, store, state = go(env)
     rid = ask(c).json()["id"]

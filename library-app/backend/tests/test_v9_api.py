@@ -1,12 +1,11 @@
 import pytest
 from fastapi.testclient import TestClient
 
-import app.auth as auth_mod
 from app.assistant.deps import get_assistant
 from app.assistant.index import DictPackReader, IndexHolder
 from app.assistant.service import Assistant, RateLimiter
 from main import create_app
-from tests.conftest import make_settings
+from tests.conftest import make_settings, fake_auth
 from tests.v9_fixtures import packs
 
 GOOD = {"uid": "s1", "email": "s@college.edu", "email_verified": True}
@@ -20,19 +19,17 @@ def env(monkeypatch):
     client = TestClient(app)
 
     def as_(**claims):
-        monkeypatch.setattr(auth_mod, "verify_firebase_token", lambda t: {**GOOD, **claims})
+        fake_auth(monkeypatch, {**GOOD, **claims})
         return {"Authorization": "Bearer t"}
 
     return client, as_, bot
 
 
-@pytest.mark.full_only
 def test_auth_required(env):
     client, _, _ = env
     assert client.post("/v1/assistant/ask", json={"q": "hi"}).status_code == 401
 
 
-@pytest.mark.full_only
 def test_ask_schema_and_validation(env):
     client, as_, _ = env
     r = client.post("/v1/assistant/ask", json={"q": "where is T0003"}, headers=as_())
@@ -44,7 +41,6 @@ def test_ask_schema_and_validation(env):
     assert client.post("/v1/assistant/ask", json={"q": "  "}, headers=as_()).status_code == 422
 
 
-@pytest.mark.full_only
 def test_rate_limit_429(env):
     client, as_, _ = env
     h = as_()
@@ -54,14 +50,12 @@ def test_rate_limit_429(env):
     assert r.status_code == 429 and int(r.headers["Retry-After"]) >= 1
 
 
-@pytest.mark.full_only
 def test_index_failure_is_503(env):
     client, as_, bot = env
     bot.holder.get = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
     assert client.post("/v1/assistant/ask", json={"q": "hello"}, headers=as_()).status_code == 503
 
 
-@pytest.mark.full_only
 def test_admin_stats_admin_only(env):
     client, as_, _ = env
     assert client.get("/v1/admin/assistant/stats", headers=as_()).status_code == 403

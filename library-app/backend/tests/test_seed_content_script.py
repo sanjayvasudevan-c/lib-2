@@ -56,20 +56,10 @@ def test_invalid_json_fails(tmp_path, capsys):
     assert "invalid JSON" in capsys.readouterr().err
 
 
-def test_apply_refuses_without_emulator(tmp_path, monkeypatch, capsys):
-    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
-    write(tmp_path, "club.json", [GOOD_CLUB])
-    assert run(load(), tmp_path, "--apply") == 1
-    assert "FIRESTORE_EMULATOR_HOST" in capsys.readouterr().err
-    with pytest.raises(SystemExit):
-        load().parse_args(["--target", "project"])
-
-
 def test_apply_writes_drafts_then_publishes_through_the_service_seam(tmp_path, monkeypatch):
-    monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:1")
     m = load()
     svc = m.memory_service(m.catalog_title_ids())
-    monkeypatch.setattr(m, "emulator_service", lambda: svc)
+    monkeypatch.setattr(m, "db_service", lambda: svc)
     write(tmp_path, "club.json", [GOOD_CLUB])
     assert run(m, tmp_path, "--apply") == 0
     assert svc.store.get("clubs", "tc")["status"] == "draft"

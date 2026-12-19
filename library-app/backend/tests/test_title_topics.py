@@ -1,7 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
 
-import app.auth as auth_mod
 from app.cms.deps import get_cms_service, get_pack_storage, get_publisher, get_store
 from app.cms.service import CmsService
 from app.cms.store import MemoryStore
@@ -10,7 +9,7 @@ from app.topics.tagger import tag_title
 from app.topics.vocab import load_vocab
 from main import create_app
 from scripts.gen_topics_seed import OUT
-from tests.conftest import make_settings
+from tests.conftest import make_settings, fake_auth
 
 V = load_vocab(OUT)
 GOOD = {"uid": "u1", "email": "someone@college.edu", "email_verified": True}
@@ -30,7 +29,7 @@ def env(monkeypatch):
     store.set("titles", "T1", {"id": "T1", "title": "A Guide to Soil Mechanics", "callNoClean": "624.15136", "topics": [{"slug": "soil-mechanics", "source": "ddc"}]})
 
     def as_(**c):
-        monkeypatch.setattr(auth_mod, "verify_firebase_token", lambda t: {**GOOD, **c})
+        fake_auth(monkeypatch, {**GOOD, **c})
         return {"Authorization": "Bearer t"}
 
     return TestClient(app), store, as_

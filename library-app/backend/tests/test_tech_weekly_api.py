@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-import app.auth as auth_mod
 from app.api.v1.lanes.v6 import get_news_sources
 from app.cms.deps import get_store
 from app.cms.service import CmsService
@@ -12,7 +11,7 @@ from app.jobs import news_sources as ns
 from app.ops.deps import get_now
 from app.packs.publisher import MemoryPackStorage, Publisher
 from main import create_app
-from tests.conftest import make_settings
+from tests.conftest import make_settings, fake_auth, JOB_SECRET
 
 NOW = datetime(2026, 12, 14, 6, 0, tzinfo=timezone.utc)
 GOOD = {"uid": "u1", "email": "x@college.edu", "email_verified": True}
@@ -27,14 +26,13 @@ def env(monkeypatch):
     app.dependency_overrides[get_news_sources] = lambda: [ns.FixtureSource()]
 
     def as_(**claims):
-        monkeypatch.setattr(auth_mod, "verify_firebase_token", lambda t: {**GOOD, **claims})
+        fake_auth(monkeypatch, {**GOOD, **claims})
         return {"Authorization": "Bearer t"}
 
     return TestClient(app), store, as_
 
 
 @pytest.mark.parametrize("claims,code", [({"role": "admin"}, 200), ({"role": "editor"}, 200), ({"role": "club_owner", "clubId": "c"}, 403), ({}, 403)])
-@pytest.mark.full_only
 def test_draft_route_roles(env, claims, code):
     client, store, as_ = env
     r = client.post("/v1/admin/tech-weekly/draft", headers=as_(**claims))
@@ -43,7 +41,6 @@ def test_draft_route_roles(env, claims, code):
         assert r.json()["status"] == "created" and store.get("weeklyIssues", "2026-W51")["status"] == "draft"
 
 
-@pytest.mark.full_only
 def test_draft_route_needs_login(env):
     assert env[0].post("/v1/admin/tech-weekly/draft").status_code in (401, 403)
 
@@ -57,7 +54,6 @@ def test_publishing_an_issue_keeps_candidates_out_of_the_student_pack():
     assert weekly_rows({**issue, "status": "draft"}) == []
 
 
-@pytest.mark.full_only
 def test_internal_weekly_job_drafts_offline_and_needs_scheduler_identity(monkeypatch):
     from tests.conftest import SA
 
@@ -68,7 +64,6 @@ def test_internal_weekly_job_drafts_offline_and_needs_scheduler_identity(monkeyp
     monkeypatch.delenv("TECH_WEEKLY_LIVE", raising=False)
     c = TestClient(app)
     assert c.post("/internal/jobs/weekly").status_code in (401, 403)
-    monkeypatch.setattr(auth_mod, "verify_google_oidc", lambda t, a: {"email": SA, "email_verified": True})
-    r = c.post("/internal/jobs/weekly", headers={"Authorization": "Bearer t"})
+    r = c.post("/internal/jobs/weekly", headers={"X-Internal-Secret": JOB_SECRET})
     assert r.status_code == 200 and r.json()["techWeekly"]["status"] == "created"
     assert store.get("weeklyIssues", "2026-W51")["status"] == "draft"

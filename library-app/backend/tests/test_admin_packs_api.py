@@ -1,13 +1,12 @@
 import pytest
 from fastapi.testclient import TestClient
 
-import app.auth as auth_mod
 from app.cms.deps import get_pack_storage, get_publisher, get_store
 from app.cms.store import MemoryStore
 from app.packs.content import build_pack
 from app.packs.publisher import MemoryPackStorage, Publisher
 from main import create_app
-from tests.conftest import make_settings
+from tests.conftest import make_settings, fake_auth
 
 GOOD = {"uid": "a1", "email": "admin@college.edu", "email_verified": True}
 
@@ -22,7 +21,7 @@ def env(monkeypatch):
     client = TestClient(app)
 
     def as_(**claims):
-        monkeypatch.setattr(auth_mod, "verify_firebase_token", lambda t: {**GOOD, **claims})
+        fake_auth(monkeypatch, {**GOOD, **claims})
         return {"Authorization": "Bearer t"}
 
     return client, store, st, as_

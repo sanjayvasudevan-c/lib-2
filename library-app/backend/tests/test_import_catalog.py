@@ -106,26 +106,6 @@ def test_dry_run_writes_nothing_and_is_deterministic(xlsx, capsys):
     assert out["dryRun"] is True and out["summary"]["copies"] == 4
 
 
-def test_guard_target(monkeypatch):
-    A = lambda **k: ic.parse_args(["--xlsx", "x"] + k.get("argv", []))
-    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
-    with pytest.raises(SystemExit):  # default target is emulator and needs the host
-        ic.guard_target(A(), {})
-    ic.guard_target(A(), {"FIRESTORE_EMULATOR_HOST": "127.0.0.1:8080"})
-    bad = [
-        ["--target", "project", "--project", "p1"],
-        ["--target", "project", "--project", "p1", "--confirm-project", "p2"],
-        ["--target", "project", "--project", "demo-x", "--confirm-project", "demo-x"],
-    ]
-    for argv in bad:
-        with pytest.raises(SystemExit):
-            ic.guard_target(A(argv=argv), {})
-    with pytest.raises(SystemExit):  # emulator host set -> would silently hit the emulator
-        ic.guard_target(A(argv=["--target", "project", "--project", "p1", "--confirm-project", "p1"]),
-                        {"FIRESTORE_EMULATOR_HOST": "x:1"})
-    ic.guard_target(A(argv=["--target", "project", "--project", "p1", "--confirm-project", "p1"]), {})
-
-
 def test_purge_demo_only_removes_demo_ids(xlsx):
     db, docs = FakeDb(), docs_for(xlsx)
     run_apply(db, docs)

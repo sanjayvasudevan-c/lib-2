@@ -1,6 +1,5 @@
-"""End to end on the Firestore emulator: import, publish, rollback, remove samples, re-import (all mock data)."""
+"""End to end on PostgreSQL: import, publish, rollback, remove samples, re-import (all mock data)."""
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -12,26 +11,17 @@ from app.cms.service import CmsService
 from app.packs.rebuild import build_named_pack
 from app.packs.publisher import MemoryPackStorage, Publisher
 
-pytestmark = [pytest.mark.emulator,
-              pytest.mark.skipif(not os.environ.get("FIRESTORE_EMULATOR_HOST"), reason="needs Firestore emulator")]
-
 FIX = Path(__file__).resolve().parents[2] / "seed" / "fixtures"
 CONTENT = {n: json.loads((FIX / "cms-content" / f"{n}.json").read_text()) for n in ("clubs", "topics", "posts", "others")}
 BOOKS = json.loads((FIX / "books-json-sample.json").read_text())
 TITLES = parse_rows_csv((FIX / "register-titles-sample.csv").read_text(encoding="utf-8"))
 COPIES = parse_rows_csv((FIX / "register-copies-sample.csv").read_text(encoding="utf-8"))
 EXTRA_IDS = {"T4046", "T4134", "T3388", "T3568", "T1551", "T1326", "T1203", "T0934"}
-COLS = ("books", "titles", "availability", "meta", "clubs", "posts", "topics", "titleContent", "reels", "roadmaps", "weeklyIssues", "auditLog", "config")
 
 
 @pytest.fixture
-def env():
-    from app.cms.firestore_store import FirestoreStore
-
-    store = FirestoreStore("demo-library", emulator=True)
-    for col in COLS:
-        for d in store.client.collection(col).stream():
-            d.reference.delete()
+def env(db):
+    _, store = db
     storage = MemoryPackStorage()
     pub = Publisher(store, storage)
     svc = CmsService(store, pub, lambda: set(store.list_ids("titles")) | EXTRA_IDS, lambda: "2026-12-12T00:00:00Z")

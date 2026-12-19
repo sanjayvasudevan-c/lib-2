@@ -105,7 +105,6 @@ def test_rerun_keeps_admin_items_and_skips_published():
     assert store.get("weeklyIssues", "2026-W51") == before
 
 
-@pytest.mark.full_only
 def test_default_sources_are_offline_unless_live_flag(monkeypatch):
     monkeypatch.delenv("TECH_WEEKLY_LIVE", raising=False)
     assert [type(s).__name__ for s in ns.default_sources()] == ["FixtureSource"]
@@ -113,12 +112,6 @@ def test_default_sources_are_offline_unless_live_flag(monkeypatch):
     assert [type(s).__name__ for s in ns.default_sources()] == ["FixtureSource"]
     monkeypatch.setenv("TECH_WEEKLY_LIVE", "1")
     assert [type(s).__name__ for s in ns.default_sources()] == ["GitHubSource", "HackerNewsSource", "RssSource"]
-
-
-@pytest.mark.free_only
-def test_free_edition_default_sources_stay_offline_even_with_the_live_flag(monkeypatch):
-    monkeypatch.setenv("TECH_WEEKLY_LIVE", "1")
-    assert [type(s).__name__ for s in ns.default_sources()] == ["FixtureSource"]
 
 
 def test_live_sources_parse_with_injected_http_never_the_network():

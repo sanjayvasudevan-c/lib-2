@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-import app.auth as auth_mod
 from app.cms.deps import get_cms_service, get_optional_cms_service, get_pack_storage, get_publisher, get_store
 from app.cms.service import CmsService
 from app.cms.store import MemoryStore
@@ -14,11 +13,11 @@ from app.packs.publisher import MemoryPackStorage, Publisher
 from app.roadmaps.ratelimit import RateLimited, hit
 from app.roadmaps.service import load_corpus, publish_pending_with_suggestions, recompute, recompute_step
 from main import create_app
-from tests.conftest import SA, make_settings
+from tests.conftest import SA, make_settings, fake_auth, JOB_SECRET
 from tests.test_roadmaps_suggest import TOPICS, pack
 
 NOW = datetime(2026, 12, 12, 4, 0, tzinfo=timezone.utc)
-H = {"Authorization": "Bearer t"}
+H = {"Authorization": "Bearer t", "X-Internal-Secret": JOB_SECRET}
 
 
 def const(v):
@@ -128,10 +127,8 @@ def env(monkeypatch):
         app.dependency_overrides[dep] = const(val)
     app.dependency_overrides[get_notifier] = lambda: type("N", (), {"send": lambda *a, **k: None})()
     app.dependency_overrides[get_now] = lambda: NOW
-    monkeypatch.setattr(auth_mod, "verify_google_oidc", lambda t, a: {"email": SA, "email_verified": True})
     state = {"role": "admin"}
-    monkeypatch.setattr(auth_mod, "verify_firebase_token",
-                        lambda t: {"uid": state.get("uid", "u1"), "email": "a@college.edu", "email_verified": True, "role": state["role"]})
+    fake_auth(monkeypatch, lambda: {"uid": state.get("uid", "u1"), "email": "a@college.edu", "email_verified": True, "role": state["role"]})
     return TestClient(app), store, state
 
 
@@ -146,7 +143,6 @@ def test_admin_recompute_route_roles(env):
     assert c.post("/v1/admin/roadmaps/recompute").status_code == 401
 
 
-@pytest.mark.full_only
 def test_nightly_job_runs_recompute_and_keeps_stats_keys(env):
     c, store, _ = env
     r = c.post("/internal/jobs/nightly", headers=H)
@@ -175,7 +171,6 @@ def post_cs(c, **kw):
     return c.post("/v1/roadmaps/custom-stage", headers=H, json={"roadmapId": "devops", "title": "Linux", **kw})
 
 
-@pytest.mark.full_only
 def test_custom_stage_returns_books_with_availability_and_saves_privately(env):
     c, store, state = with_linux(env)
     r = post_cs(c)
@@ -189,7 +184,6 @@ def test_custom_stage_returns_books_with_availability_and_saves_privately(env):
     assert store.get("users/s2/private", "roadmapProgress") is None
 
 
-@pytest.mark.full_only
 def test_custom_stage_with_no_books_offers_a_prefilled_request(env):
     c, store, state = with_linux(env)
     j = post_cs(c, title="Basket weaving").json()
@@ -198,7 +192,6 @@ def test_custom_stage_with_no_books_offers_a_prefilled_request(env):
 
 
 @pytest.mark.parametrize("title", ["", " ", "a", "x" * 61, "<script>alert(1)</script>", "!!!", "bad\x00title", None, 5])
-@pytest.mark.full_only
 def test_custom_stage_rejects_bad_titles(env, title):
     c, store, state = with_linux(env)
     r = c.post("/v1/roadmaps/custom-stage", headers=H, json={"roadmapId": "devops", "title": title})
@@ -206,7 +199,6 @@ def test_custom_stage_rejects_bad_titles(env, title):
     assert store.get("users/s1/private", "roadmapProgress") is None
 
 
-@pytest.mark.full_only
 def test_custom_stage_unknown_or_draft_roadmap_and_bad_anchor(env):
     c, store, state = with_linux(env)
     assert post_cs(c, roadmapId="nope").status_code == 404
@@ -216,7 +208,6 @@ def test_custom_stage_unknown_or_draft_roadmap_and_bad_anchor(env):
     assert post_cs(c, afterStageId="s1").status_code == 200
 
 
-@pytest.mark.full_only
 def test_sixth_custom_stage_is_refused_but_other_roadmaps_and_users_are_free(env):
     c, store, state = with_linux(env)
     store.set("roadmaps", "web", {"slug": "web", "title": "Web", "status": "published", "stages": [stage("w1", "HTML", ["t-git"])]})
@@ -230,7 +221,6 @@ def test_sixth_custom_stage_is_refused_but_other_roadmaps_and_users_are_free(env
     assert post_cs(c, title="Linux other user").status_code == 200
 
 
-@pytest.mark.full_only
 def test_custom_stage_burst_is_rate_limited_with_retry_after(env):
     c, store, state = with_linux(env)
     store.set("roadmaps", "r2", {"slug": "r2", "title": "R2", "status": "published", "stages": [stage("w1", "HTML", ["t-git"])]})
@@ -240,7 +230,6 @@ def test_custom_stage_burst_is_rate_limited_with_retry_after(env):
     assert last.status_code == 429 and int(last.headers["Retry-After"]) >= 1
 
 
-@pytest.mark.full_only
 def test_custom_stage_needs_a_signed_in_student(env):
     c, store, state = with_linux(env)
     assert c.post("/v1/roadmaps/custom-stage", json={"roadmapId": "devops", "title": "Linux"}).status_code == 401

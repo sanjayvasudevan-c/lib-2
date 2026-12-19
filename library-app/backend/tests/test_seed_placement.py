@@ -69,18 +69,6 @@ def test_run_id_is_stable_for_identical_input(xlsx, tmp_path):
     assert a == b and len(a) == 10
 
 
-@pytest.mark.parametrize("argv,msg", [
-    (["--apply"], "FIRESTORE_EMULATOR_HOST"),
-    (["--apply", "--target", "project", "--project", "p"], "confirm"),
-    (["--apply", "--target", "project", "--project", "demo-x", "--confirm-project", "demo-x"], "demo-"),
-])
-def test_apply_guards(xlsx, tmp_path, monkeypatch, argv, msg):
-    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
-    with pytest.raises(SystemExit) as e:
-        sp.main(["--xlsx", str(xlsx), "--out", str(tmp_path / "o"), *argv])
-    assert msg in str(e.value)
-
-
 def test_edited_csv_rejects_overfull_slot_and_applies_the_rest(xlsx, tmp_path):
     args, cfg, (rows, assign, ranges, summary, rep, by_id) = plan(xlsx, tmp_path)
     csv_path = tmp_path / "edited.csv"

@@ -1,24 +1,16 @@
-"""Free edition: the admin-local app makes no outbound network call on any /v1 route (F22 backend twin)."""
-import importlib.util
+"""With no Brevo key configured, no /v1 route makes an outbound network call."""
 import socket
 import urllib.request
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-import app.auth as auth_mod
 from app.cms.deps import get_pack_storage, get_publisher, get_store
 from app.cms.store import MemoryStore
+from app.db.base import get_db
 from app.packs.publisher import MemoryPackStorage, Publisher
-
-PATH = Path(__file__).resolve().parents[1] / "admin_local.py"
-spec = importlib.util.spec_from_file_location("admin_local_nn", PATH)
-AL = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(AL)
-
-pytestmark = pytest.mark.free_only
-
+from main import create_app
+from tests.conftest import make_settings, fake_auth
 
 @pytest.fixture
 def attempts(monkeypatch):
@@ -27,7 +19,7 @@ def attempts(monkeypatch):
     def rec(name):
         def f(*a, **k):
             seen.append(f"{name}:{a[1:2] if name.startswith('socket') else a[:1]}")
-            raise OSError("network disabled in free edition test")
+            raise OSError("network disabled in test")
         return f
 
     monkeypatch.setattr(urllib.request, "urlopen", rec("urlopen"))
@@ -37,7 +29,7 @@ def attempts(monkeypatch):
         host = address[0] if isinstance(address, tuple) else str(address)
         if host not in ("127.0.0.1", "localhost", "::1", "testserver"):
             seen.append(f"socket:{address}")
-            raise OSError("network disabled in free edition test")
+            raise OSError("network disabled in test")
         return real_connect(self, address)
 
     monkeypatch.setattr(socket.socket, "connect", connect)
@@ -68,14 +60,14 @@ def test_negative_control_outbound_calls_are_flagged(attempts):
     assert len(attempts) == 2
 
 
-def test_every_v1_route_in_admin_local_makes_no_network_call(attempts, monkeypatch):
+def test_every_v1_route_makes_no_network_call(attempts, monkeypatch):
     store, st = MemoryStore(), MemoryPackStorage()
-    app = AL.build_app(AL.make_settings({}))
+    app = create_app(make_settings())
     app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_pack_storage] = lambda: st
     app.dependency_overrides[get_publisher] = lambda: Publisher(store, st)
-    monkeypatch.setattr(auth_mod, "verify_firebase_token",
-                        lambda t: {"uid": "a1", "email": "admin@college.edu", "email_verified": True, "role": "admin"})
+    fake_auth(monkeypatch, {"uid": "a1", "email": "admin@college.edu", "email_verified": True, "role": "admin"})
+    app.dependency_overrides[get_db] = lambda: None
     client = TestClient(app, raise_server_exceptions=False)
     hdr = {"Authorization": "Bearer t"}
     paths = {p: ms for p, ms in app.openapi()["paths"].items() if p.startswith("/v1")}

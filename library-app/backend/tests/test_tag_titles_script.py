@@ -39,23 +39,6 @@ def test_apply_writes_topics_once_keeps_removed_and_is_idempotent():
     assert tt.run(a, store)["titlesChanged"] == 0  # second run: nothing to write
 
 
-def test_firestore_source_refuses_without_emulator_host(monkeypatch):
-    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
-    with pytest.raises(SystemExit, match="FIRESTORE_EMULATOR_HOST"):
-        tt.open_store(args("--source", "firestore"))
-
-
-def test_project_target_needs_both_flags_and_not_demo(monkeypatch):
-    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
-    with pytest.raises(SystemExit, match="confirm-project"):
-        tt.open_store(args("--source", "firestore", "--target", "project", "--project", "p"))
-    with pytest.raises(SystemExit, match="demo-"):
-        tt.open_store(args("--source", "firestore", "--target", "project", "--project", "demo-x", "--confirm-project", "demo-x"))
-    monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "localhost:8080")
-    with pytest.raises(SystemExit, match="unset it"):
-        tt.open_store(args("--source", "firestore", "--target", "project", "--project", "p", "--confirm-project", "p"))
-
-
 def test_emit_batch_and_apply_llm_results_roundtrip(tmp_path):
     out = tmp_path / "b" / "batch.jsonl"
     a = args("--emit-batch", str(out))

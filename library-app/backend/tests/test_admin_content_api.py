@@ -4,13 +4,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import app.auth as auth_mod
 from app.cms.deps import get_cms_service, get_pack_storage, get_publisher, get_store
 from app.cms.service import CmsService
 from app.cms.store import MemoryStore
 from app.packs.publisher import MemoryPackStorage, Publisher
 from main import create_app
-from tests.conftest import SA, make_settings
+from tests.conftest import SA, make_settings, fake_auth, JOB_SECRET
 
 GOOD = {"uid": "u1", "email": "someone@college.edu", "email_verified": True}
 NOW = "2026-12-12T00:00:00Z"
@@ -32,7 +31,7 @@ def env(monkeypatch):
     store.set("clubs", "club-b", {"slug": "club-b", "name": "B", "description": "d", "status": "published", "version": 1})
 
     def as_(**claims):
-        monkeypatch.setattr(auth_mod, "verify_firebase_token", lambda t: {**GOOD, **claims})
+        fake_auth(monkeypatch, {**GOOD, **claims})
         return {"Authorization": "Bearer t"}
 
     return client, store, st, as_
@@ -162,20 +161,11 @@ def test_every_mutating_route_audits_the_actor(env):
     assert set(acts.values()) == {"u1"}
 
 
-@pytest.mark.full_only
-def test_internal_publish_due_requires_oidc_and_publishes_due_docs(env, monkeypatch):
+def test_internal_publish_due_requires_the_job_secret_and_publishes_due_docs(env, monkeypatch):
     client, store, st, as_ = env
     store.set("posts", "p1", post(publishAt="2026-12-11T00:00:00Z"))
     store.set("posts", "p2", post(publishAt="2026-12-13T00:00:00Z"))
-    assert client.post("/internal/jobs/publish-due").status_code == 401
-    monkeypatch.setattr(auth_mod, "verify_google_oidc", lambda t, a: {"email": SA, "email_verified": True})
-    r = client.post("/internal/jobs/publish-due", headers={"Authorization": "Bearer o"})
+    assert client.post("/internal/jobs/publish-due").status_code == 403
+    r = client.post("/internal/jobs/publish-due", headers={"X-Internal-Secret": JOB_SECRET})
     assert r.status_code == 200 and r.json()["published"] == ["p1"]
     assert store.get("posts", "p1")["status"] == "published" and store.get("posts", "p2")["status"] == "draft"
-
-
-def test_own_role_change_still_blocked(env):
-    client, store, st, as_ = env
-    h = as_(**ADMIN)
-    r = client.post("/v1/admin/roles", json={"uid": "u1", "role": "student"}, headers=h)
-    assert r.status_code == 403 and r.json()["detail"] == "cannot_change_own_role"

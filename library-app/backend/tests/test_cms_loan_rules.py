@@ -1,13 +1,12 @@
 import pytest
 from fastapi.testclient import TestClient
 
-import app.auth as auth_mod
 from app.cms.deps import get_cms_service, get_store
 from app.cms.service import CmsService, ContentInvalid
 from app.cms.store import MemoryStore
 from app.packs.publisher import MemoryPackStorage, Publisher
 from main import create_app
-from tests.conftest import make_settings
+from tests.conftest import make_settings, fake_auth
 
 OK = {"loanDays": 21, "renewalDays": 7, "maxRenewals": 2, "reminderLeadDays": 2, "overdueRepeatDays": 4, "overdueMaxNotices": 3}
 
@@ -21,8 +20,7 @@ def env(monkeypatch):
     app.dependency_overrides[get_store] = lambda: store
 
     def as_(**claims):
-        monkeypatch.setattr(auth_mod, "verify_firebase_token",
-                            lambda t: {"uid": "u1", "email": "a@college.edu", "email_verified": True, **claims})
+        fake_auth(monkeypatch, {"uid": "u1", "email": "a@college.edu", "email_verified": True, **claims})
         return {"Authorization": "Bearer t"}
 
     return TestClient(app), store, svc, as_

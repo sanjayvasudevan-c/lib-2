@@ -4,7 +4,6 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-import app.auth as auth_mod
 from app.cms.deps import get_store
 from app.cms.store import MemoryStore
 from app.ops.core import OpsRules, RenewError, due_reminders, loan_due, overdue_alerts, plan_renewal
@@ -12,7 +11,7 @@ from app.ops.deps import get_notifier, get_now
 from app.ops.notify import StoreNotifier
 from app.ops.service import renew_loan, run_morning
 from main import create_app
-from tests.conftest import SA, make_settings
+from tests.conftest import SA, make_settings, fake_auth, JOB_SECRET
 
 NOW = datetime(2026, 12, 12, 4, 0, tzinfo=timezone.utc)  # 09:30 IST on 12 Dec
 TODAY = date(2026, 12, 12)
@@ -153,15 +152,13 @@ def api(monkeypatch):
     app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_notifier] = lambda: rec
     app.dependency_overrides[get_now] = lambda: NOW
-    monkeypatch.setattr(auth_mod, "verify_firebase_token", lambda t: GOOD)
-    monkeypatch.setattr(auth_mod, "verify_google_oidc", lambda t, a: {"email": SA, "email_verified": True})
+    fake_auth(monkeypatch, GOOD)
     return TestClient(app), store
 
 
-H = {"Authorization": "Bearer t"}
+H = {"Authorization": "Bearer t", "X-Internal-Secret": JOB_SECRET}
 
 
-@pytest.mark.full_only
 def test_renew_endpoint(api):
     c, _ = api
     assert c.post("/v1/loans/L1/renew").status_code == 401
@@ -171,20 +168,17 @@ def test_renew_endpoint(api):
     assert c.post("/v1/loans/zzz/renew", headers=H).status_code == 404
 
 
-@pytest.mark.full_only
 def test_renew_other_students_loan_is_403(api, monkeypatch):
     c, _ = api
-    monkeypatch.setattr(auth_mod, "verify_firebase_token", lambda t: {**GOOD, "uid": "u2"})
+    fake_auth(monkeypatch, {**GOOD, "uid": "u2"})
     assert c.post("/v1/loans/L1/renew", headers=H).status_code == 403
 
 
-@pytest.mark.full_only
 def test_morning_endpoint_needs_scheduler(api, monkeypatch):
     c, _ = api
-    assert c.post("/internal/jobs/morning").status_code == 401
+    assert c.post("/internal/jobs/morning").status_code == 403
     assert c.post("/internal/jobs/morning", headers=H).status_code == 200
-    monkeypatch.setattr(auth_mod, "verify_google_oidc", lambda t, a: {"email": "evil@x", "email_verified": True})
-    assert c.post("/internal/jobs/morning", headers=H).status_code == 403
+    assert c.post("/internal/jobs/morning", headers={**H, "X-Internal-Secret": "wrong"}).status_code == 403
 
 
 def test_dead_push_tokens_are_pruned():

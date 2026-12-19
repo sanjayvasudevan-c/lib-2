@@ -61,3 +61,24 @@ def test_missing_title_is_rejected_not_crash(tmp_path):
     store, svc = make()
     rep = load_content(svc, [tmp_path], apply=True)
     assert rep["reel"]["rejected"] and rep["reel"]["created"] == 0
+
+
+def test_topics_then_content_has_zero_rejections():
+    """A store holding only the vocabulary and the catalog ids must accept every lane seed."""
+    import csv
+
+    from app.cms.service import CmsService
+    from app.cms.store import MemoryStore
+    from app.packs.publisher import MemoryPackStorage, Publisher
+
+    store = MemoryStore()
+    repo = SEED_ROOT.parent
+    with open(repo.parent / "data" / "titles.csv", encoding="utf-8", newline="") as f:
+        ids = {r["Title_ID"] for r in csv.DictReader(f)}
+    with open(SEED_ROOT / "topics" / "topics.csv", encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            store.set("topics", r["slug"], {"slug": r["slug"], "name": r["name"], "status": "published", "version": 1})
+    svc = CmsService(store, Publisher(store, MemoryPackStorage()), lambda: ids, lambda: "2026-12-12T00:00:00Z")
+    content = load_content(svc, apply=True)
+    assert {t: v["rejected"] for t, v in content.items() if v["rejected"]} == {}
+    assert content["reel"]["rows"] > 0 and content["roadmap"]["rows"] > 0 and content["weeklyIssue"]["rows"] > 0

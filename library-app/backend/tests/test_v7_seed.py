@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.cms.store import MemoryStore
+from app.packs.disk_storage import DiskPackStorage
 from app.reels import ambient_seed as A
 
 REPO = Path(__file__).resolve().parents[3]
@@ -66,38 +67,20 @@ def test_the_dry_run_validates_all_ten_with_the_real_validators(capsys):
 
 
 # ---- ambient upload ----
-class Blob:
-    def __init__(self, name, log):
-        self.name, self.log = name, log
-
-    def upload_from_string(self, data, content_type):
-        self.log.append((self.name, len(data), content_type, self.metadata["firebaseStorageDownloadTokens"]))
-
-
-class Bucket:
-    def __init__(self):
-        self.log = []
-
-    def blob(self, name):
-        return Blob(name, self.log)
-
-
-def test_plan_matches_manifest_and_storage_rules():
+def test_plan_matches_manifest_and_limits():
     tracks = A.plan()
     assert [t["id"] for t in tracks] == ["soft-pad", "rain-hush", "warm-drone", "night-bells"]
     assert all(t["bytes"] < 300 * 1024 for t in tracks)
     assert {r.get("ambient") for r in REELS} <= {t["id"] for t in tracks}
 
 
-def test_upload_registers_the_loops_for_the_client():
-    b, store = Bucket(), MemoryStore()
-    res = A.upload_ambient(b, "demo-library.appspot.com", store, emulator_host="127.0.0.1:9199")
-    assert res["uploaded"] == 4 and len(b.log) == 4 and {c[2] for c in b.log} == {"audio/mp4"}
-    doc = store.get("config", "ambient")
-    assert [t["id"] for t in doc["tracks"]] == ["soft-pad", "rain-hush", "warm-drone", "night-bells"]
-    t0 = doc["tracks"][0]
-    assert t0["path"] == "ambient/soft-pad.m4a" and t0["url"].startswith("http://127.0.0.1:9199/v0/b/demo-library.appspot.com/o/ambient%2Fsoft-pad.m4a?alt=media&token=")
-    assert t0["url"].endswith(b.log[0][3])
+def test_upload_registers_the_loops_for_the_client(tmp_path):
+    storage, store = DiskPackStorage(tmp_path), MemoryStore()
+    res = A.upload_ambient(storage, store)
+    assert res["uploaded"] == 4 and A.upload_ambient(storage, store) == res  # idempotent
+    tracks = store.get("config", "ambient")["tracks"]
+    assert [t["id"] for t in tracks] == ["soft-pad", "rain-hush", "warm-drone", "night-bells"]
+    assert tracks[0]["url"] == "/v1/packs/ambient/soft-pad.m4a" and storage.get_ambient("soft-pad.m4a")
 
 
 def test_plan_refuses_oversized_or_unencoded(tmp_path):
@@ -108,39 +91,3 @@ def test_plan_refuses_oversized_or_unencoded(tmp_path):
     (tmp_path / "manifest.json").write_text(json.dumps({"encoded": False, "tracks": []}))
     with pytest.raises(A.AmbientSeedError, match="not encoded"):
         A.plan(tmp_path)
-
-
-def test_script_refuses_without_emulator(monkeypatch, capsys):
-    spec = importlib.util.spec_from_file_location("seed_ambient", Path(__file__).resolve().parents[1] / "scripts" / "seed_ambient.py")
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
-    assert m.main([]) == 1
-    assert "emulator only" in capsys.readouterr().err
-    assert m.main(["--dry-run"]) == 0
-
-
-# ---- ambient clips in Firestore (free edition) ----
-def test_free_upload_writes_bytes_docs_and_a_config_without_urls():
-    store = MemoryStore()
-    res = A.upload_ambient_firestore(store)
-    assert res["uploaded"] == 4 and res["storage"] == "firestore"
-    ids = ["soft-pad", "rain-hush", "warm-drone", "night-bells"]
-    doc = store.get("config", "ambient")
-    assert [t["id"] for t in doc["tracks"]] == ids
-    assert all(set(t) == {"id", "label", "clip"} and t["clip"] == f"ambientClips/{t['id']}" for t in doc["tracks"])
-    for i in ids:
-        c = store.get("ambientClips", i)
-        assert isinstance(c["data"], bytes) and len(c["data"]) == c["bytes"] < 300 * 1024 and c["contentType"] == "audio/mp4"
-    again = A.upload_ambient_firestore(store)  # idempotent
-    assert again == res and store.list_ids("ambientClips") == sorted(ids)
-
-
-def test_free_script_refuses_without_the_firestore_emulator(monkeypatch, capsys):
-    spec = importlib.util.spec_from_file_location("seed_ambient", Path(__file__).resolve().parents[1] / "scripts" / "seed_ambient.py")
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    monkeypatch.setenv("EDITION", "free")
-    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
-    assert m.main([]) == 1
-    assert "FIRESTORE_EMULATOR_HOST" in capsys.readouterr().err
