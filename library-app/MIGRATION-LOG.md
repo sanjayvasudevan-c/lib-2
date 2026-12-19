@@ -51,6 +51,18 @@ Note: Before branching, earlier uncommitted Blaze-plan changes (`docs/PLAN.md`, 
 1. `frontend/src/screens/AuthScreen.tsx` — added minimal "Create account" / "Already have an account? Sign in" toggle + Full name field reusing existing pill input and button styles, wired to `AuthService.registerWithEmail`.
 2. `frontend/src/features/admin/cms/ContentEditorScreen.tsx` — mounted existing `GenerateFromBook` component above `<ContentForm>` when `type === 'reel'`.
 
+## Step 6: Parked Features Enabled Locally (19 Dec 2026)
+
+All non-paid routers are now mounted unconditionally in `backend/main.py` (no `EDITION` gating):
+- Server reminders & notifications (`POST /internal/jobs/morning`, `/v1/notifications`) — console/in-app notifier active by default when `BREVO_API_KEY` is unset.
+- Nightly stats & monthly leaderboard (`POST /internal/jobs/nightly`, `/v1/stats/me`, `/v1/leaderboards/{period}`).
+- Tech Weekly offline draft job (`POST /internal/jobs/weekly`, `/v1/admin/tech-weekly/draft`).
+- Roadmaps custom-stage & recompute APIs (`/v1/roadmaps/custom-stage`, `/v1/admin/roadmaps/recompute`).
+- Book requests, voting, admin status & search-miss insights (`/v1/requests`, `/v1/book-requests`, `/v1/insights/misses`, `/v1/admin/insights`).
+- Server assistant API & usage stats (`/v1/assistant/ask`, `/v1/admin/assistant/stats`) — baseline BM25 + intent classifier active; MiniLM ONNX model stays optional/off unless weights exist.
+- Auth & request rate limiters backed by PostgreSQL `rate_limits` table.
+- Kept OFF (external/paid): Brevo email sending, Expo push/EAS, store fees, paid LLM adapters (`paid-llm-settings`, `paid-content-generation`).
+
 ## Decisions & Notes
 
 - Earlier uncommitted Blaze-plan WIP stashed cleanly before branching off `final-branch` (`6781393`).
