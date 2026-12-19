@@ -55,6 +55,8 @@ fi
 [[ -x "$PYTHON" ]] || "${PYTHON_BIN:-python3}" -m venv "$VENV"
 if [[ ! -f "$VENV/.installed" || "$BACKEND_DIR/requirements.txt" -nt "$VENV/.installed" ]]; then
   echo "Installing Python packages..."
+  # A venv made by uv has no pip.
+  "$PYTHON" -m pip --version >/dev/null 2>&1 || "$PYTHON" -m ensurepip --upgrade >/dev/null
   "$PYTHON" -m pip install -q -r "$BACKEND_DIR/requirements.txt"
   touch "$VENV/.installed"
 fi
