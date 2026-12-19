@@ -173,14 +173,40 @@ const requests = (params: { status?: string; type?: string; bookId?: string } = 
 const myLoans = (status: StudentLoan['status']) =>
   apiGet<StudentLoan[]>(`/v1/lending/loans${qs({ status, studentUid: requireUid() })}`);
 
+// One poller for every screen that watches lending: the newest changed loan (the list is ordered by updatedAt) and
+// the pending requests are enough to notice any change; the screens then re-read what they show.
+const lendingListeners = new Set<() => void>();
+let stopLendingPoll: (() => void) | null = null;
+let lendingSeen = false;
+
+function subscribeLending(listener: () => void): () => void {
+  lendingListeners.add(listener);
+  if (!stopLendingPoll) {
+    stopLendingPoll = poll(
+      () => Promise.all([requests({ status: 'pending' }), apiGet<StudentLoan[]>('/v1/lending/loans?limit=1')]),
+      () => {
+        lendingSeen = true;
+        lendingListeners.forEach((l) => l());
+      },
+      LENDING_POLL_MS
+    );
+  } else if (lendingSeen) {
+    queueMicrotask(() => lendingListeners.has(listener) && listener()); // late joiners get the current state too
+  }
+  return () => {
+    lendingListeners.delete(listener);
+    if (lendingListeners.size === 0) {
+      stopLendingPoll?.();
+      stopLendingPoll = null;
+      lendingSeen = false;
+    }
+  };
+}
+
 /** ILendingRepository over the API. Every action is one server-side transaction; live updates are polled. */
 export class FirestoreLendingRepository implements ILendingRepository {
   subscribe(listener: () => void): () => void {
-    return poll(
-      () => Promise.all([requests(), apiGet<StudentLoan[]>('/v1/lending/loans')]),
-      () => listener(),
-      LENDING_POLL_MS
-    );
+    return subscribeLending(listener);
   }
 
   /** The server names the student from the session, so the identity arguments are not sent. */

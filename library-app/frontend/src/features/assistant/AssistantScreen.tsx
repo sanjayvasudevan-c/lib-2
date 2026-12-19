@@ -1,6 +1,7 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { FlatList, Linking, Pressable, Text, TextInput, View } from 'react-native';
 import { useStack } from '../nav/SimpleStack';
+import { flushSearchMisses, noteNotHeld } from '../../services/searchMisses';
 import { LANE_ROUTES } from '../explore/lanes';
 import { AnswerView } from './AnswerView';
 import {
@@ -42,6 +43,7 @@ export const AssistantScreen: React.FC = () => {
         return;
       }
       setCtx(r.context);
+      if (r.notHeld) noteNotHeld(r.notHeld);
       push({ role: 'bot', resp: r });
     },
     [busy, ctx, push]
@@ -76,6 +78,8 @@ export const AssistantScreen: React.FC = () => {
     },
     [push]
   );
+
+  useEffect(() => () => void flushSearchMisses(), []);
 
   return (
     <View className="flex-1 bg-white">

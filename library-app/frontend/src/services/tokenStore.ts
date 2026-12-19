@@ -27,13 +27,12 @@ function getAsyncStorage(): { getItem(k: string): Promise<string | null>; setIte
   }
 }
 
+// On web nothing is cached in memory: every tab shares localStorage, and refresh tokens are single use, so a tab
+// holding an old one would get the whole session revoked.
 export async function getAccessToken(): Promise<string | null> {
-  if (memAccess) return memAccess;
   const ws = getWebStorage();
-  if (ws) {
-    memAccess = ws.getItem(ACCESS_KEY);
-    return memAccess;
-  }
+  if (ws) return ws.getItem(ACCESS_KEY);
+  if (memAccess) return memAccess;
   const as = getAsyncStorage();
   if (as) {
     memAccess = await as.getItem(ACCESS_KEY);
@@ -43,12 +42,9 @@ export async function getAccessToken(): Promise<string | null> {
 }
 
 export async function getRefreshToken(): Promise<string | null> {
-  if (memRefresh) return memRefresh;
   const ws = getWebStorage();
-  if (ws) {
-    memRefresh = ws.getItem(REFRESH_KEY);
-    return memRefresh;
-  }
+  if (ws) return ws.getItem(REFRESH_KEY);
+  if (memRefresh) return memRefresh;
   const as = getAsyncStorage();
   if (as) {
     memRefresh = await as.getItem(REFRESH_KEY);

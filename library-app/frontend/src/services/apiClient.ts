@@ -31,14 +31,33 @@ export function onSessionExpired(listener: () => void): () => void {
   };
 }
 
+/** Routes that issue or consume tokens: a 401 from them is an answer, not an expired access token. */
+const TOKEN_ROUTES = /^\/v1\/auth\/(register|login|refresh|logout|verify-email|resend-verification|forgot-password|reset-password)\b/;
+
 let refreshInFlight: Promise<boolean> | null = null;
 
-async function tryRefresh(): Promise<boolean> {
+/** Refresh tokens are single use, so on web only one tab may rotate at a time (Web Locks, where available). */
+function acrossTabs<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = (globalThis as any).navigator?.locks;
+  return locks?.request ? locks.request('libnav.refresh', fn) : fn();
+}
+
+function sessionExpired(): void {
+  sessionExpiredListeners.forEach((l) => l());
+}
+
+/** `used` is the access token the failed request carried. */
+async function tryRefresh(used: string | null): Promise<boolean> {
   if (refreshInFlight) return refreshInFlight;
-  refreshInFlight = (async () => {
+  refreshInFlight = acrossTabs(async () => {
     try {
+      const current = await getAccessToken();
+      if (used && current && current !== used) return true; // another tab has already refreshed
       const rt = await getRefreshToken();
-      if (!rt) return false;
+      if (!rt) {
+        if (used) sessionExpired(); // signed out elsewhere
+        return false;
+      }
       const res = await fetch(`${API_URL}/v1/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -47,8 +66,9 @@ async function tryRefresh(): Promise<boolean> {
       if (!res.ok) {
         // Only a refused token ends the session; a server error is retried later.
         if (res.status === 401 || res.status === 403) {
+          if ((await getRefreshToken()) !== rt) return true; // rotated meanwhile by another tab
           await clearTokens();
-          sessionExpiredListeners.forEach((l) => l());
+          sessionExpired();
         }
         return false;
       }
@@ -63,7 +83,7 @@ async function tryRefresh(): Promise<boolean> {
     } finally {
       refreshInFlight = null;
     }
-  })();
+  });
   return refreshInFlight;
 }
 
@@ -75,8 +95,9 @@ export async function apiFetch<T = unknown>(path: string, init: ApiInit = {}): P
   const { timeoutMs = 10000, auth: useAuth = true, as, _retried = false, headers, ...rest } = init;
   const hdrs: Record<string, string> = { ...((headers as Record<string, string>) || {}) };
 
+  let token: string | null = null;
   if (useAuth) {
-    const token = await getAccessToken();
+    token = await getAccessToken();
     if (token) {
       hdrs.Authorization = `Bearer ${token}`;
     }
@@ -96,8 +117,8 @@ export async function apiFetch<T = unknown>(path: string, init: ApiInit = {}): P
     clearTimeout(timer);
   }
 
-  if (res.status === 401 && useAuth && !_retried && !path.startsWith('/v1/auth/')) {
-    const refreshed = await tryRefresh();
+  if (res.status === 401 && useAuth && !_retried && !TOKEN_ROUTES.test(path)) {
+    const refreshed = await tryRefresh(token);
     if (refreshed) {
       return apiFetch<T>(path, { ...init, _retried: true });
     }

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, Pressable, TextInput } from 'react-native';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import { LibraryApiService } from '../services/api';
+import { decodeFrame, decodeImageFile } from '../utils/qrFromImage';
 import { LendingService } from '../services/lendingService';
 import {
   ScannedBookBottomCard,
@@ -78,10 +79,16 @@ export const QRScannerScreen: React.FC<QRScannerScreenProps> = ({ onSuccessCheck
       const updatedList = sessionRequests.map(
         (sr) => allReqs.find((r) => r.id === sr.id) || sr
       );
+      // Only a real change may set state: this effect resubscribes (and re-reads) whenever the list changes.
+      if (updatedList.every((r, i) => r.status === sessionRequests[i].status)) return;
       setSessionRequests(updatedList);
 
       const allResolved = updatedList.every((r) => r.status !== 'pending');
-      if (allResolved) {
+      if (allResolved && updatedList.every((r) => r.status === 'rejected')) {
+        setShowBillModal(false);
+        setSessionRequests([]);
+        setStatusMessage('The librarian declined your request.');
+      } else if (allResolved) {
         setShowBillModal(true);
         setShowSuccessAnimation(true);
         if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
@@ -102,6 +109,24 @@ export const QRScannerScreen: React.FC<QRScannerScreenProps> = ({ onSuccessCheck
       unsubLending();
     };
   }, [sessionRequests, showSuccessAnimation, onSuccessCheckout]);
+
+  // Live stream: look for a label a few times a second until a book is on screen.
+  useEffect(() => {
+    if (!isLiveActive || detectedBook || typeof document === 'undefined') return;
+    let last = '';
+    const timer = setInterval(() => {
+      const video = videoElementRef.current;
+      if (!video || video.readyState < 2) return;
+      try {
+        const code = decodeFrame(video, video.videoWidth, video.videoHeight);
+        if (code && code !== last) {
+          last = code;
+          void processBarcode(code);
+        }
+      } catch {}
+    }, 300);
+    return () => clearInterval(timer);
+  }, [isLiveActive, detectedBook]);
 
   useEffect(() => {
     if (!isLiveActive || typeof document === 'undefined') {
@@ -319,8 +344,14 @@ export const QRScannerScreen: React.FC<QRScannerScreenProps> = ({ onSuccessCheck
         type="file"
         accept="image/*"
         capture="environment"
-        onChange={() => {
-          processBarcode('LIB1:CS01-1');
+        onChange={async (e) => {
+          const input = e.target;
+          const file = input.files?.[0];
+          input.value = ''; // the same photo can be picked again
+          if (!file) return;
+          const code = await decodeImageFile(file);
+          if (code) await processBarcode(code);
+          else setStatusMessage('No QR code found in that photo. Try again or use Enter ID.');
         }}
         style={{ display: 'none' }}
       />

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import { useSearch } from '../../hooks/useSearch';
 import { useStack } from '../nav/SimpleStack';
+import { flushSearchMisses, noteSearchMiss } from '../../services/searchMisses';
 
 export const SearchScreen: React.FC = () => {
   const stack = useStack();
@@ -9,6 +10,14 @@ export const SearchScreen: React.FC = () => {
   const [dept, setDept] = useState<string | undefined>();
   const [availableOnly, setAvailableOnly] = useState(false);
   const { results, catalog, loading, error } = useSearch(q, { dept, availableOnly });
+
+  // A query that still finds nothing after a pause is a miss (unfiltered only: a filter can hide a held book).
+  useEffect(() => {
+    if (!catalog || results.length || dept || availableOnly || !q.trim()) return;
+    const id = setTimeout(() => noteSearchMiss(q), 1500);
+    return () => clearTimeout(id);
+  }, [catalog, q, results.length, dept, availableOnly]);
+  useEffect(() => () => void flushSearchMisses(), []);
 
   return (
     <View className="flex-1 bg-white">

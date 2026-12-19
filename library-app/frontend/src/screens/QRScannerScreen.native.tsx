@@ -123,10 +123,16 @@ export const QRScannerScreen: React.FC<QRScannerScreenProps> = ({ onSuccessCheck
       const updatedList = sessionRequests.map(
         (sr) => allReqs.find((r) => r.id === sr.id) || sr
       );
+      // Only a real change may set state: this effect resubscribes (and re-reads) whenever the list changes.
+      if (updatedList.every((r, i) => r.status === sessionRequests[i].status)) return;
       setSessionRequests(updatedList);
 
       const allResolved = updatedList.every((r) => r.status !== 'pending');
-      if (allResolved) {
+      if (allResolved && updatedList.every((r) => r.status === 'rejected')) {
+        setShowBillModal(false);
+        setSessionRequests([]);
+        setScanError('The librarian declined your request.');
+      } else if (allResolved) {
         setShowBillModal(true);
         setShowSuccessAnimation(true);
         if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);

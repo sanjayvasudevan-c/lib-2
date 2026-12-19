@@ -163,6 +163,12 @@ class ApiAuthManager implements IAuthRepository {
       this.notifyListeners();
     });
     void this.restoreSession();
+    // Web: the tokens are shared by all tabs, so follow a sign-in or sign-out made in another one.
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('storage', (e: StorageEvent) => {
+        if (e.key === null || e.key === 'libnav.accessToken') void this.restoreSession();
+      });
+    }
   }
 
   private async restoreSession(): Promise<void> {
@@ -174,10 +180,13 @@ class ApiAuthManager implements IAuthRepository {
         return;
       }
       const me = await apiFetch<ApiUserPayload>('/v1/auth/me');
+      const prev = this.currentUser;
+      if (prev && prev.uid === me.uid && prev.role === me.role) return; // same person: nothing to redraw
       this.currentUser = toProfile(me);
     } catch (err) {
-      // An unreachable server must not sign the user out; only a refused token does.
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) await clearTokens();
+      // An unreachable server must not sign the user out; only a refused account does. (A refused refresh token is
+      // cleared by apiFetch itself; a 401 left over after a server error there must keep the session.)
+      if (err instanceof ApiError && err.status === 403) await clearTokens();
       this.currentUser = null;
     }
     this.notifyListeners();
