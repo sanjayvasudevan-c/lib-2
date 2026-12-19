@@ -185,6 +185,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack }) => {
 
   useEffect(() => {
     const syncStats = async (targetUser: UserProfile | null) => {
+      if (!targetUser) return; // signed out: the lending reads need a session
       const sId = targetUser?.studentId;
       const [active, hist, pendBor, pendRet] = await Promise.all([
         LendingService.getUserActiveLoans(sId),
