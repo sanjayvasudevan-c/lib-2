@@ -65,17 +65,17 @@ def migrate(database_url: str) -> None:
 
 
 def seed_accounts(session_factory, domain: str) -> list[dict]:
-    """Creates the missing accounts; existing ones keep their password. Returns the accounts as they are."""
+    """Creates the missing accounts. An existing account is left as it is (password, role, disabled flag)."""
     out = []
     with session_factory() as s, s.begin():
         for uid, local, role, club, name, dept in ACCOUNTS:
             email = f"{local}@{domain}"
             user = s.get(User, uid) or s.query(User).filter_by(email=email).first()
             if user is None:
-                user = User(uid=uid, email=email, password_hash=hash_password(PASSWORD), name=name, department=dept)
+                user = User(uid=uid, email=email, password_hash=hash_password(PASSWORD), name=name, department=dept,
+                            role=role, club_id=club, email_verified=True, disabled=False)
                 s.add(user)
-            user.role, user.club_id, user.email_verified, user.disabled = role, club, True, False
-            out.append({"uid": user.uid, "email": user.email, "role": role, "name": user.name})
+            out.append({"uid": user.uid, "email": user.email, "role": user.role, "name": user.name})
     return out
 
 
@@ -155,6 +155,9 @@ def run(store, session_factory, storage, domain: str, now: datetime | None = Non
 
 def main() -> int:
     settings = get_settings()
+    if not settings.is_dev:
+        print("seed_local.py creates accounts with a published demo password: it runs only with APP_ENV=dev.", file=sys.stderr)
+        return 2
     migrate(settings.database_url)
     sf = get_session_factory(settings.database_url)
     out = run(SqlStore(sf), sf, DiskPackStorage(settings.packs_dir or None), settings.college_domain or "college.edu")

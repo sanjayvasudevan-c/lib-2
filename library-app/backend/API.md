@@ -2,6 +2,7 @@
 
 Base URL locally: `http://127.0.0.1:<port>`. All `/v1` routes need `Authorization: Bearer <accessToken>` except the
 `/v1/auth` routes that issue or consume tokens. Errors are `{"detail": "<code>"}` (422 validation errors are FastAPI's list).
+Request bodies over 16 MB are refused (413 `request_too_large`); a private document over 256 KB is 413 `document_too_large`.
 Timestamps are ISO 8601 strings. Documents come back in the same field names the app stored in Firestore.
 
 Roles: `student`, `admin`, `editor`, `club_owner` (with `clubId`). The role and disabled flag are read from the
@@ -75,10 +76,10 @@ No mail is sent locally: in `APP_ENV=dev` the verification and reset tokens are 
 |---|---|---|
 | POST `/v1/lending/request` | `{bookId}` | 201 the pending request (repeat by the same student returns it); 409 `book_locked`, `book_not_available`, `reference_copy_not_borrowable` |
 | POST `/v1/lending/loans/{loanId}/return-request` | | 201 request; 403 `not_your_loan`, 409 `loan_not_active` |
-| GET `/v1/lending/requests` | `status, type (borrow\|return), bookId` | own requests; admins see all |
+| GET `/v1/lending/requests` | `status, type (borrow\|return), bookId, limit (max 500)` | own requests; admins see all; newest first |
 | POST `/v1/lending/requests/{id}/approve` (admin) | | borrow: `{ok, loan}`; return: `{ok, bookId}`; 409 `request_not_pending` |
 | POST `/v1/lending/requests/{id}/decline` (admin) | | `{ok}` |
-| GET `/v1/lending/loans` | `status, updatedAfter, studentUid (admin)` | loans, newest update first |
+| GET `/v1/lending/loans` | `status, updatedAfter, studentUid (admin), limit (max 500)` | loans, newest update first |
 | POST `/v1/loans/{loanId}/renew` | | the renewed loan; 403 not yours, 404, 409 with a code such as `already_renewed` |
 
 ## Reviews

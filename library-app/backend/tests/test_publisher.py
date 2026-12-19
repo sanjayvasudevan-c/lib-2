@@ -76,11 +76,11 @@ def test_failed_upload_changes_nothing_and_next_call_works():
 def test_object_is_uploaded_before_the_manifest_is_written():
     p, store, st = mk()
     order = []
-    orig_upload, orig_commit = st.upload, store.commit
+    orig_upload, orig_set = st.upload, store.set
     st.upload = lambda *a: (order.append("upload"), orig_upload(*a))[1]
-    store.commit = lambda ops: (order.append("commit"), orig_commit(ops))[1]
+    store.set = lambda col, id, *a: (order.append(id), orig_set(col, id, *a))[1]
     p.publish_pack("hub", pk(1))
-    assert order == ["upload", "commit"]
+    assert order == ["upload", "manifest", "packHistory"]
 
 
 def test_two_threads_with_identical_content_make_one_version_and_packs_are_independent():

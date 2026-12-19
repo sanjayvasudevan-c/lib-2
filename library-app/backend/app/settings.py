@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     jwt_secret: str = ""
     internal_job_secret: str = ""
     packs_dir: str = os.environ.get("PACKS_DIR", "")
+    # APP_ENV=dev only: run reminders, stats, scheduled publishing and the weekly draft in the API process.
+    dev_scheduler: bool = True
     # Optional real senders (console logger used when empty).
     brevo_api_key: str = ""
     mail_sender: str = ""

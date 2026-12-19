@@ -1,6 +1,7 @@
 """The signed-in user's own data: profile, private documents, notifications, read-later, stats, feedback."""
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
 from typing import Any
@@ -18,6 +19,7 @@ from app.ops.deps import get_now
 
 router = APIRouter()
 PRIVATE_DOCS = ("prefs", "activity", "roadmapProgress")
+PRIVATE_DOC_MAX_BYTES = 256 * 1024  # as stored (JSON); roadmapProgress is free-form below its first level
 
 
 class ProfileUpdate(BaseModel):
@@ -109,6 +111,8 @@ def put_private_doc(doc_id: str, body: dict[str, Any], merge: bool = False, user
         data = _deep_merge(tx.get(col, doc_id) or {}, body) if merge else body
         if not _private_ok(doc_id, data):
             raise fail(400, "invalid_document")
+        if len(json.dumps(data, ensure_ascii=False).encode()) > PRIVATE_DOC_MAX_BYTES:
+            raise fail(413, "document_too_large")
         tx.set(col, doc_id, data)
         return data
 

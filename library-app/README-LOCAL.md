@@ -38,6 +38,9 @@ Ctrl+C stops the API and the web app. PostgreSQL keeps running; stop it with `pg
 Set them in the shell or in `backend/.env`. Use one checkout per database: published packs are files in `packs-data/`, their
 list is in the database.
 
+With `APP_ENV=dev` there is no cron to set up: the API runs reminders, stats and the leaderboard, scheduled
+publishing and the weekly draft when it starts and every 5 minutes after. `DEV_SCHEDULER=0` turns that off.
+
 ## Demo accounts
 
 Password: `DemoPass123!` (`SEED_PASSWORD` changes it for accounts that do not exist yet).
