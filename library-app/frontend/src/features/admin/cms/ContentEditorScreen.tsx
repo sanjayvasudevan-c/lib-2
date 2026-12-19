@@ -8,6 +8,7 @@ import { useCmsSession } from './session';
 import { PreviewModal } from './PreviewModal';
 import { useStack } from '../../nav/SimpleStack';
 import { AdminServerNote, adminServerAvailable } from './adminServer';
+import { GenerateFromBook } from '../../reels/GenerateFromBook';
 
 const Btn: React.FC<{ id: string; label: string; onPress: () => void; tone?: 'primary' | 'ok' | 'dark' | 'plain'; disabled?: boolean }> = ({ id, label, onPress, tone = 'plain', disabled }) => (
   <Pressable
@@ -37,6 +38,12 @@ export const ContentEditorScreen: React.FC<{ type: ContentType; id?: string }> =
       <Text className="text-lg font-black text-slate-900 mb-1">{`${id || ed.id ? 'Edit' : 'New'} ${ed.spec.label.toLowerCase()}`}</Text>
       {ed.status ? <Text testID="editor-status" className="text-xs text-slate-500 mb-3">{`Status: ${ed.status.replace('_', ' ')}`}</Text> : null}
       {ed.doc?.isMock ? <Text className="text-xs text-amber-700 mb-2">Sample content</Text> : null}
+
+      {type === 'reel' ? (
+        <View className="mb-3">
+          <GenerateFromBook onDraft={(draft) => ed.change({ ...ed.value, ...draft })} />
+        </View>
+      ) : null}
 
       <ContentForm spec={ed.spec} value={ed.value} onChange={ed.change} errors={ed.issues} ctx={ed.ctx} lockedKeys={lockedKeys} />
 

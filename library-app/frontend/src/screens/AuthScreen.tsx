@@ -96,6 +96,8 @@ const GoogleIcon: React.FC = () => (
 export const AuthScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<'login' | 'quick'>('login');
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [name, setName] = useState('');
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -111,7 +113,11 @@ export const AuthScreen: React.FC = () => {
     setErrorMessage(null);
     setIsLoading(true);
     try {
-      await AuthService.signInWithEmail(email, password);
+      if (authMode === 'signup') {
+        await AuthService.registerWithEmail({ email, password, name, department: 'General' });
+      } else {
+        await AuthService.signInWithEmail(email, password);
+      }
     } catch (err: any) {
       setErrorMessage(err?.message || 'Authentication failed. Please check your details.');
     } finally {
@@ -258,7 +264,18 @@ export const AuthScreen: React.FC = () => {
                 </View>
               )}
 
-              {/* Primary Sign In Button */}
+              {/* Primary Sign In / Create Account Button */}
+              {authMode === 'signup' && (
+                <View className="flex-row items-center bg-slate-100 rounded-full px-4 mb-3">
+                  <TextInput
+                    placeholder="Full name"
+                    placeholderTextColor="#94a3b8"
+                    value={name}
+                    onChangeText={setName}
+                    className="flex-1 text-slate-900 py-3.5 px-3 text-sm"
+                  />
+                </View>
+              )}
               <Pressable
                 onPress={handleSubmit}
                 disabled={isLoading}
@@ -268,8 +285,23 @@ export const AuthScreen: React.FC = () => {
                 {isLoading ? (
                   <ActivityIndicator size="small" color="#ffffff" />
                 ) : (
-                  <Text className="text-sm font-bold text-white">Sign In</Text>
+                  <Text className="text-sm font-bold text-white">
+                    {authMode === 'signup' ? 'Create Account' : 'Sign In'}
+                  </Text>
                 )}
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  setErrorMessage(null);
+                  setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
+                }}
+                testID="auth-mode-toggle"
+                className="w-full py-2 items-center justify-center mb-3"
+              >
+                <Text className="text-xs font-semibold text-sky-700">
+                  {authMode === 'signin' ? 'Create account' : 'Already have an account? Sign in'}
+                </Text>
               </Pressable>
 
               {/* Dummy Login with Google Button (No Border, Non-functional) */}

@@ -48,7 +48,8 @@ Note: Before branching, earlier uncommitted Blaze-plan changes (`docs/PLAN.md`, 
 
 ## Screen-Level Changes
 
-(Target: zero screen changes except the two explicitly requested minimal hooks in Step 5.)
+1. `frontend/src/screens/AuthScreen.tsx` — added minimal "Create account" / "Already have an account? Sign in" toggle + Full name field reusing existing pill input and button styles, wired to `AuthService.registerWithEmail`.
+2. `frontend/src/features/admin/cms/ContentEditorScreen.tsx` — mounted existing `GenerateFromBook` component above `<ContentForm>` when `type === 'reel'`.
 
 ## Decisions & Notes
 

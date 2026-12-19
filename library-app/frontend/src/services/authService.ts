@@ -1,47 +1,26 @@
-import {
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  sendEmailVerification,
-  signOut as firebaseSignOut,
-  onAuthStateChanged,
-  User as FirebaseUser
-} from 'firebase/auth';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { auth, db } from '../config/firebase';
 import { APP_CONFIG } from '../config/env';
 import { IAuthRepository, RegisterInput, UserProfile, UserRole } from '../types';
 import { SEEDED_ACCOUNTS, StoredAccount } from './devAccounts';
-import { clubIdFromClaims, emailInDomain, roleFromClaims, VerificationRequiredError } from './authPolicy';
+import { ApiError, apiFetch } from './apiClient';
+import { emailInDomain, VerificationRequiredError } from './authPolicy';
+import { clearTokens, getAccessToken, getRefreshToken, setTokens } from './tokenStore';
 
 type AuthListener = (user: UserProfile | null) => void;
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const USERS_COL = 'users';
-const pendingKey = (email: string) => `pendingProfile:${email.toLowerCase()}`;
 
-function mapFirebaseAuthError(err: any): string {
-  const code = err?.code || '';
-  if (
-    code === 'auth/invalid-credential' ||
-    code === 'auth/user-not-found' ||
-    code === 'auth/wrong-password'
-  ) {
-    return 'Invalid email or password.';
+function mapApiAuthError(err: unknown): string {
+  if (err instanceof VerificationRequiredError) return err.message;
+  if (err instanceof ApiError) {
+    if (err.code === 'invalid_credentials') return 'Invalid email or password.';
+    if (err.code === 'email_already_registered') return 'An account with this email already exists.';
+    if (err.code === 'domain_not_allowed') return `Please use your @${APP_CONFIG.COLLEGE_DOMAIN} college email.`;
+    if (err.code === 'email_not_verified') return 'Please verify your email address before signing in.';
+    if (err.code === 'rate_limited') return 'Too many attempts. Please wait a minute and try again.';
+    if (err.code === 'network') return 'Network error while reaching the API server. Check that the backend is running.';
+    return err.message || 'Authentication failed.';
   }
-  if (code === 'auth/email-already-in-use') {
-    return 'An account with this email already exists.';
-  }
-  if (code === 'auth/weak-password') {
-    return 'Password must be at least 6 characters.';
-  }
-  if (code === 'auth/invalid-email') {
-    return 'Please enter a valid email address.';
-  }
-  if (code === 'auth/network-request-failed') {
-    return 'Network error while reaching Firebase Auth. Check your connection.';
-  }
-  return err?.message || 'Authentication failed.';
+  return (err as Error)?.message || 'Authentication failed.';
 }
 
 /**
@@ -76,17 +55,11 @@ class LocalAuthManager implements IAuthRepository {
 
   async signInWithEmail(email: string, password: string): Promise<UserProfile> {
     const cleanEmail = email.trim().toLowerCase();
-    if (!EMAIL_REGEX.test(cleanEmail)) {
-      throw new Error('Please enter a valid email address.');
-    }
-    if (!password || password.length < 6) {
-      throw new Error('Password must be at least 6 characters.');
-    }
+    if (!EMAIL_REGEX.test(cleanEmail)) throw new Error('Please enter a valid email address.');
+    if (!password || password.length < 6) throw new Error('Password must be at least 6 characters.');
 
     const found = this.accounts.find((acc) => acc.profile.email.toLowerCase() === cleanEmail);
-    if (!found || found.password !== password) {
-      throw new Error('Invalid email or password.');
-    }
+    if (!found || found.password !== password) throw new Error('Invalid email or password.');
 
     this.currentUser = { ...found.profile };
     this.notifyListeners();
@@ -98,20 +71,12 @@ class LocalAuthManager implements IAuthRepository {
     const cleanName = input.name.trim();
     const cleanDept = input.department.trim() || 'Computer Science & Eng';
 
-    if (!cleanName) {
-      throw new Error('Please enter your full name.');
-    }
-    if (!EMAIL_REGEX.test(cleanEmail)) {
-      throw new Error('Please enter a valid email address.');
-    }
-    if (!input.password || input.password.length < 6) {
-      throw new Error('Password must be at least 6 characters.');
-    }
+    if (!cleanName) throw new Error('Please enter your full name.');
+    if (!EMAIL_REGEX.test(cleanEmail)) throw new Error('Please enter a valid email address.');
+    if (!input.password || input.password.length < 6) throw new Error('Password must be at least 6 characters.');
 
     const exists = this.accounts.some((acc) => acc.profile.email.toLowerCase() === cleanEmail);
-    if (exists) {
-      throw new Error('An account with this email already exists.');
-    }
+    if (exists) throw new Error('An account with this email already exists.');
 
     const assignedRole: UserRole = input.role || 'student';
     const assignedId =
@@ -139,7 +104,6 @@ class LocalAuthManager implements IAuthRepository {
     this.notifyListeners();
   }
 
-  // Defined only when dev quick-login is on (see constructor).
   switchRoleForDev?: (role: UserRole) => Promise<UserProfile | null>;
 
   constructor() {
@@ -152,89 +116,66 @@ class LocalAuthManager implements IAuthRepository {
     const targetEmail = role === 'admin' ? 'librarian@college.edu' : 'raghu@college.edu';
     const found = this.accounts.find((acc) => acc.profile.email === targetEmail);
     if (!found) return null;
-
     this.currentUser = { ...found.profile };
     this.notifyListeners();
     return this.currentUser;
   }
 }
 
+interface ApiUserPayload {
+  uid: string;
+  email: string;
+  role: UserRole;
+  clubId?: string;
+  name?: string;
+  department?: string;
+  emailVerified?: boolean;
+}
+
+function toProfile(u: ApiUserPayload): UserProfile {
+  return {
+    uid: u.uid,
+    email: u.email,
+    name: u.name || u.email.split('@')[0] || 'Student',
+    studentId: `STU-${u.uid.slice(0, 6).toUpperCase()}`,
+    department: u.department || 'General',
+    role: u.role,
+    ...(u.clubId ? { clubId: u.clubId } : {}),
+    createdAt: new Date().toISOString()
+  };
+}
+
 /**
- * Live Firebase Authentication + Firestore `users/{uid}` profile manager.
- *
- * Identity rules (see firestore.rules.tmpl): only verified college-domain users get any data access, and the
- * role is the `role` custom claim (granted by the admin-only roles route or backend/scripts/set_admin.py).
- * `users/{uid}.role` is display-only and is always written as 'student'.
+ * First-party FastAPI + PostgreSQL Auth manager (replaces Firebase Auth).
+ * Roles come strictly from the server-signed JWT / `/v1/auth/me`.
  */
-class FirebaseAuthManager implements IAuthRepository {
+class ApiAuthManager implements IAuthRepository {
   private currentUser: UserProfile | null = null;
   private listeners: Set<AuthListener> = new Set();
-  private authUnsub: (() => void) | null = null;
+  switchRoleForDev?: (role: UserRole) => Promise<UserProfile | null>;
 
   constructor() {
     if (APP_CONFIG.ALLOW_DEV_QUICK_LOGIN) {
       this.switchRoleForDev = (role) => this.switchRoleForDevImpl(role);
     }
-    this.initAuthListener();
+    void this.restoreSession();
   }
 
-  /** Loads (or, on first verified sign-in, creates) the profile; the effective role comes from the claim. */
-  private async buildProfile(fbUser: FirebaseUser): Promise<UserProfile> {
-    // Force a refresh so a freshly granted/revoked claim applies on this sign-in.
-    const token = await fbUser.getIdTokenResult(true);
-    const role = roleFromClaims(token.claims as Record<string, unknown>);
-    const clubId = role === 'club_owner' ? clubIdFromClaims(token.claims as Record<string, unknown>) : null;
-    const withClaims = (p: UserProfile): UserProfile => ({ ...p, role, ...(clubId ? { clubId } : {}) });
-    const userRef = doc(db, USERS_COL, fbUser.uid);
-    const snap = await getDoc(userRef);
-    if (snap.exists()) {
-      return withClaims(snap.data() as UserProfile);
-    }
-
-    const email = (fbUser.email || '').toLowerCase();
-    let pending: { name?: string; studentId?: string; department?: string } = {};
+  private async restoreSession(): Promise<void> {
     try {
-      const raw = await AsyncStorage.getItem(pendingKey(email));
-      if (raw) pending = JSON.parse(raw);
-    } catch {
-      // fall back to defaults
-    }
-    const profile: UserProfile = {
-      uid: fbUser.uid,
-      email,
-      name: pending.name || fbUser.displayName || email.split('@')[0] || 'Student',
-      studentId: (pending.studentId || `STU-${fbUser.uid.slice(0, 4)}`).toUpperCase(),
-      department: pending.department || 'Computer Science & Eng',
-      role: 'student',
-      createdAt: new Date().toISOString()
-    };
-    try {
-      await setDoc(userRef, profile);
-      await AsyncStorage.removeItem(pendingKey(email));
-    } catch (err) {
-      console.warn('Could not create user profile:', err);
-    }
-    return withClaims(profile);
-  }
-
-  private initAuthListener() {
-    if (this.authUnsub) return;
-    this.authUnsub = onAuthStateChanged(auth, async (fbUser) => {
-      // Unverified accounts are treated as signed out until they verify.
-      if (!fbUser || !fbUser.emailVerified) {
+      const token = await getAccessToken();
+      if (!token) {
         this.currentUser = null;
         this.notifyListeners();
         return;
       }
-
-      try {
-        this.currentUser = await this.buildProfile(fbUser);
-      } catch (err) {
-        console.warn('Error loading Firestore user profile:', err);
-      }
-
-      this.notifyListeners();
-    });
+      const me = await apiFetch<ApiUserPayload>('/v1/auth/me');
+      this.currentUser = toProfile(me);
+    } catch {
+      await clearTokens();
+      this.currentUser = null;
+    }
+    this.notifyListeners();
   }
 
   getCurrentUser(): UserProfile | null {
@@ -253,47 +194,37 @@ class FirebaseAuthManager implements IAuthRepository {
       try {
         listener(this.currentUser);
       } catch (err) {
-        console.warn('Error in Firebase auth listener', err);
+        console.warn('Error in API auth listener', err);
       }
     });
   }
 
-  private async requireVerified(fbUser: FirebaseUser, email: string): Promise<void> {
-    if (fbUser.emailVerified) return;
-    try {
-      await sendEmailVerification(fbUser);
-    } catch {
-      // rate limited or offline: the user can retry sign-in to get another link
-    }
-    await firebaseSignOut(auth);
-    throw new VerificationRequiredError(
-      `Please verify your email address. We have sent a verification link to ${email}. Then sign in again.`
-    );
-  }
-
   async signInWithEmail(email: string, password: string): Promise<UserProfile> {
     const cleanEmail = email.trim().toLowerCase();
-    if (!EMAIL_REGEX.test(cleanEmail)) {
-      throw new Error('Please enter a valid email address.');
-    }
-    if (!password || password.length < 6) {
-      throw new Error('Password must be at least 6 characters.');
-    }
+    if (!EMAIL_REGEX.test(cleanEmail)) throw new Error('Please enter a valid email address.');
+    if (!password || password.length < 6) throw new Error('Password must be at least 6 characters.');
 
-    let cred;
     try {
-      cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
-    } catch (err: any) {
-      throw new Error(mapFirebaseAuthError(err));
+      const res = await apiFetch<{ accessToken: string; refreshToken: string; user: ApiUserPayload }>(
+        '/v1/auth/login',
+        {
+          method: 'POST',
+          auth: false,
+          body: JSON.stringify({ email: cleanEmail, password })
+        }
+      );
+      await setTokens(res.accessToken, res.refreshToken);
+      this.currentUser = toProfile(res.user);
+      this.notifyListeners();
+      return this.currentUser;
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'email_not_verified') {
+        throw new VerificationRequiredError(
+          `Please verify your email address before signing in. Check the backend console for the verification token for ${cleanEmail}.`
+        );
+      }
+      throw new Error(mapApiAuthError(err));
     }
-    await this.requireVerified(cred.user, cleanEmail);
-    try {
-      this.currentUser = await this.buildProfile(cred.user);
-    } catch (err: any) {
-      throw new Error(mapFirebaseAuthError(err));
-    }
-    this.notifyListeners();
-    return this.currentUser;
   }
 
   async registerWithEmail(input: RegisterInput): Promise<UserProfile> {
@@ -301,60 +232,65 @@ class FirebaseAuthManager implements IAuthRepository {
     const cleanName = input.name.trim();
     const cleanDept = input.department.trim() || 'Computer Science & Eng';
 
-    if (!cleanName) {
-      throw new Error('Please enter your full name.');
-    }
-    if (!EMAIL_REGEX.test(cleanEmail)) {
-      throw new Error('Please enter a valid email address.');
-    }
+    if (!cleanName) throw new Error('Please enter your full name.');
+    if (!EMAIL_REGEX.test(cleanEmail)) throw new Error('Please enter a valid email address.');
     if (!emailInDomain(cleanEmail, APP_CONFIG.COLLEGE_DOMAIN)) {
       throw new Error(`Please use your @${APP_CONFIG.COLLEGE_DOMAIN} college email.`);
     }
-    if (!input.password || input.password.length < 6) {
-      throw new Error('Password must be at least 6 characters.');
+    if (!input.password || input.password.length < 8) {
+      throw new Error('Password must be at least 8 characters.');
     }
 
-    let cred;
     try {
-      cred = await createUserWithEmailAndPassword(auth, cleanEmail, input.password);
-    } catch (err: any) {
-      throw new Error(mapFirebaseAuthError(err));
+      await apiFetch('/v1/auth/register', {
+        method: 'POST',
+        auth: false,
+        body: JSON.stringify({
+          email: cleanEmail,
+          password: input.password,
+          name: cleanName,
+          department: cleanDept
+        })
+      });
+    } catch (err) {
+      throw new Error(mapApiAuthError(err));
     }
-    // The profile is created on the first verified sign-in (rules deny everything to unverified users).
-    // Roles are never client-supplied: the claim is the only authority.
-    await AsyncStorage.setItem(
-      pendingKey(cleanEmail),
-      JSON.stringify({ name: cleanName, studentId: input.studentId?.trim(), department: cleanDept })
-    );
-    try {
-      await sendEmailVerification(cred.user);
-    } catch {
-      // the next sign-in attempt re-sends the link
-    }
-    await firebaseSignOut(auth);
     throw new VerificationRequiredError(
-      `Account created. We have sent a verification link to ${cleanEmail}. Verify it, then sign in.`
+      `Account created for ${cleanEmail}. Check the backend console for the verification link/token, verify it, then sign in.`
     );
   }
 
   async signOut(): Promise<void> {
-    await firebaseSignOut(auth);
+    try {
+      const rt = await getRefreshToken();
+      if (rt) {
+        await apiFetch('/v1/auth/logout', {
+          method: 'POST',
+          auth: false,
+          body: JSON.stringify({ refreshToken: rt })
+        });
+      }
+    } catch {
+      // always clear local session even if server is unreachable
+    }
+    await clearTokens();
     this.currentUser = null;
     this.notifyListeners();
   }
 
-  // Assigned in the constructor only when dev quick-login is on, so it is undefined in release.
-  switchRoleForDev?: (role: UserRole) => Promise<UserProfile | null>;
-
   private async switchRoleForDevImpl(role: UserRole): Promise<UserProfile | null> {
-    // Dev accounts must exist in the Auth emulator with their claim: run `npm run seed:emulator`.
-    const seeded = SEEDED_ACCOUNTS.find((a) => a.profile.role === role);
-    if (!seeded) return null;
-    return this.signInWithEmail(seeded.profile.email, seeded.password);
+    const domain = APP_CONFIG.COLLEGE_DOMAIN || 'cit.edu.in';
+    const emailMap: Record<UserRole, string> = {
+      student: `student@${domain}`,
+      admin: `admin@${domain}`,
+      editor: `editor@${domain}`,
+      club_owner: `clubowner@${domain}`
+    };
+    return this.signInWithEmail(emailMap[role], 'DemoPass123!');
   }
 }
 
 export const AuthService: IAuthRepository =
-  APP_CONFIG.DATA_PROVIDER === 'firestore'
-    ? new FirebaseAuthManager()
-    : new LocalAuthManager();
+  APP_CONFIG.DATA_PROVIDER === 'mock'
+    ? new LocalAuthManager()
+    : new ApiAuthManager();

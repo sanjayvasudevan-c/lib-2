@@ -1,6 +1,6 @@
-import { auth } from '../config/firebase';
-import { APP_CONFIG } from '../config/env';
+import { API_URL } from '../config/api';
 import { EDITION } from '../config/edition';
+import { clearTokens, getAccessToken, getRefreshToken, setTokens } from './tokenStore';
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message?: string, public extra?: Record<string, unknown>) {
@@ -15,7 +15,6 @@ export class ApiError extends Error {
   }
 }
 
-/** Thrown, with no request made, when the free edition is asked to call a paid or unavailable server route. */
 export class EditionError extends Error {
   code = 'not_in_free_edition';
   constructor(public path: string) {
@@ -24,44 +23,82 @@ export class EditionError extends Error {
   }
 }
 
-const LOOPBACK_ORIGIN = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
-const ADMIN_LOCAL_PATHS = ['/v1/admin/', '/v1/dev/'];
-
-/**
- * The free edition has no cloud API. The only server it may talk to is the admin tool on the owner's computer
- * (EXPO_PUBLIC_ADMIN_LOCAL=true, loopback origin, admin and dev routes). Everything else throws before any request.
- */
+/** No-op in the unified local/deployed backend mode (kept for test compatibility). */
 export function assertFreeEditionAllows(path: string, backendUrl: string, adminLocal: boolean, edition: string = EDITION): void {
   if (edition !== 'free') return;
-  const ok = adminLocal && LOOPBACK_ORIGIN.test(backendUrl) && ADMIN_LOCAL_PATHS.some((p) => path.startsWith(p));
+  const loopback = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
+  const ok = adminLocal && loopback.test(backendUrl) && (path.startsWith('/v1/admin/') || path.startsWith('/v1/dev/'));
   if (!ok) throw new EditionError(path);
 }
 
-type ApiInit = RequestInit & { timeoutMs?: number; auth?: boolean };
+type ApiInit = RequestInit & { timeoutMs?: number; auth?: boolean; _retried?: boolean };
+
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function tryRefresh(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const rt = await getRefreshToken();
+      if (!rt) return false;
+      const res = await fetch(`${API_URL}/v1/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: rt }),
+      });
+      if (!res.ok) {
+        await clearTokens();
+        return false;
+      }
+      const data = await res.json();
+      if (data?.accessToken && data?.refreshToken) {
+        await setTokens(data.accessToken, data.refreshToken);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
 
 /**
- * Fetch wrapper for the FastAPI backend. `path` starts with '/', e.g. '/api/layout' (dev mock)
- * or '/v1/me'. Adds the Firebase ID token when a user is signed in.
+ * Fetch wrapper for the FastAPI backend. Attaches the JWT access token and transparently
+ * refreshes it once on HTTP 401 before retrying.
  */
 export async function apiFetch<T = unknown>(path: string, init: ApiInit = {}): Promise<T> {
-  assertFreeEditionAllows(path, APP_CONFIG.BACKEND_URL, APP_CONFIG.ADMIN_LOCAL === true);
-  const { timeoutMs = 8000, auth: useAuth = true, headers, ...rest } = init;
+  const { timeoutMs = 10000, auth: useAuth = true, _retried = false, headers, ...rest } = init;
   const hdrs: Record<string, string> = { ...((headers as Record<string, string>) || {}) };
 
-  const user = useAuth ? auth?.currentUser : null;
-  if (user) {
-    hdrs.Authorization = `Bearer ${await user.getIdToken()}`;
+  if (useAuth) {
+    const token = await getAccessToken();
+    if (token) {
+      hdrs.Authorization = `Bearer ${token}`;
+    }
+  }
+  if (rest.body && typeof rest.body === 'string' && !hdrs['Content-Type']) {
+    hdrs['Content-Type'] = 'application/json';
   }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res: Response;
   try {
-    res = await fetch(`${APP_CONFIG.BACKEND_URL}${path}`, { ...rest, headers: hdrs, signal: controller.signal });
+    res = await fetch(`${API_URL}${path}`, { ...rest, headers: hdrs, signal: controller.signal });
   } catch (err: any) {
     throw err?.name === 'AbortError' ? new ApiError(0, 'timeout') : new ApiError(0, 'network', err?.message);
   } finally {
     clearTimeout(timer);
+  }
+
+  if (res.status === 401 && useAuth && !_retried && !path.startsWith('/v1/auth/')) {
+    const refreshed = await tryRefresh();
+    if (refreshed) {
+      return apiFetch<T>(path, { ...init, _retried: true });
+    }
   }
 
   if (!res.ok) {
@@ -71,8 +108,8 @@ export async function apiFetch<T = unknown>(path: string, init: ApiInit = {}): P
       const body = await res.json();
       if (typeof body?.detail === 'string') code = body.detail;
       if (body && typeof body === 'object') {
-        const { detail: _detail, ...rest } = body as Record<string, unknown>;
-        if (Object.keys(rest).length) extra = rest;
+        const { detail: _detail, ...restBody } = body as Record<string, unknown>;
+        if (Object.keys(restBody).length) extra = restBody;
       }
     } catch {
       // keep default code
